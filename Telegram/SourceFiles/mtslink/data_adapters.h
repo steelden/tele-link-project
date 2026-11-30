@@ -574,6 +574,16 @@ void resolveThreadJumpToTime(
 
 void setPendingTempMessage(PeerId peerId, MsgId msgId);
 void addPendingThreadSend(const QString &clientId);
+// An album is sent as one message, its files were shown by a few local
+// messages: the others (besides the tracked one) by the client id.
+void setSendAlbumLocals(const QString &clientId, QVector<MsgId> localIds);
+// The message of an album sent back: its local messages are its items
+// (true), not added again.
+[[nodiscard]] bool replaceSendAlbumLocals(
+	not_null<Main::Session*> session,
+	PeerId peerId,
+	const Api::MessageData &realMsg,
+	const QString &clientId);
 [[nodiscard]] bool takePendingThreadSend(const QString &clientId);
 void clearPendingTempMessage(
 	not_null<Main::Session*> session,

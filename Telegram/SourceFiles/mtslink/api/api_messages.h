@@ -92,6 +92,8 @@ struct MessageData {
 	MessageType type;
 	QJsonArray blocks;
 	QList<FileData> files;
+	// A local message of a file of an album being sent: in its album.
+	uint64 localGroupedId = 0;
 	QList<MentionInfo> mentions;
 	QList<ReactionData> reactions;
 	qint64 createdAt = 0;

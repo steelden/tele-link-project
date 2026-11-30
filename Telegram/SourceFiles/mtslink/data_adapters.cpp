@@ -5505,7 +5505,7 @@ struct FilePart {
 	}
 	const auto groupedId = (src.files.size() > 1)
 		? uuidToBareId(src.id)
-		: uint64(0);
+		: src.localGroupedId;
 	auto result = std::vector<FilePart>();
 	for (auto &part : grid) {
 		part.groupedId = groupedId;
@@ -6473,7 +6473,9 @@ void handleChatEvent(
 		const auto msgBareId = uuidToBareId(msg.id);
 		const auto msgIdVal = MsgId(msgBareId & 0x7FFFFFFFLL);
 		HistoryItem *newItem = nullptr;
-		if (isThreadReply) {
+		if (replaceSendAlbumLocals(session, chatPeerId, msg, clientId)) {
+			// An album: its local items are the items of the message.
+		} else if (isThreadReply) {
 			replacePendingWithReal(session, chatPeerId, msg, clientId);
 		} else if (!replacePendingWithReal(
 				session,
@@ -7649,6 +7651,12 @@ void sendTracked(not_null<Main::Session*> session, const QString &clientId) {
 
 } // namespace
 
+QHash<QString, QVector<MsgId>> SendAlbumLocals; // By the client id.
+
+void setSendAlbumLocals(const QString &clientId, QVector<MsgId> localIds) {
+	SendAlbumLocals.insert(clientId, std::move(localIds));
+}
+
 void addPendingUpload(PeerId peerId, MsgId localId, Fn<void()> upload) {
 	PendingUploads.push_back({ peerId, localId, std::move(upload) });
 }
@@ -7729,6 +7737,112 @@ QString trackSend(
 	return clientId;
 }
 
+namespace {
+
+// The file of the server for the local message of the sending.
+void ApplySentFile(
+		not_null<Main::Session*> session,
+		not_null<HistoryItem*> item,
+		const Api::FileData &f) {
+	const auto media = item->media();
+	if (!media) {
+		return;
+	} else if (const auto photo = media->photo()) {
+		const auto w = f.width > 0 ? f.width : 100;
+		const auto h = f.height > 0 ? f.height : 100;
+		photo->clearImages();
+		applyPhotoImages(photo, f.id, f.mime, w, h);
+	} else if (const auto doc = media->document()) {
+		LOG(("MtsLink Files: sent document %1 mime=%2 size=%3x%4 "
+			"thumbnail=%5"
+			).arg(f.id
+			).arg(f.mime
+			).arg(f.width
+			).arg(f.height
+			).arg(doc->hasThumbnail() ? 1 : 0));
+		doc->uploadingData = nullptr;
+		doc->setContentUrl(
+			fileDownloadBase() + f.id + u"/download"_q);
+		if (f.width > 0 && f.height > 0) {
+			doc->dimensions = QSize(f.width, f.height);
+		}
+		if (doc->isGifv()) {
+			// Saved and sent by the real file of MTS Link.
+			GifFiles.insert(doc->id, f);
+		}
+		session->data().requestItemResize(item);
+	}
+}
+
+} // namespace
+
+bool replaceSendAlbumLocals(
+		not_null<Main::Session*> session,
+		PeerId peerId,
+		const Api::MessageData &realMsg,
+		const QString &clientId) {
+	if (clientId.isEmpty() || !SendAlbumLocals.contains(clientId)) {
+		return false;
+	}
+	const auto others = SendAlbumLocals.take(clientId);
+	const auto sent = PendingSends.take(clientId);
+	auto locals = QVector<MsgId>();
+	if (sent.localId) {
+		locals.push_back(sent.localId);
+	}
+	locals += others;
+	const auto it = PendingTempMessages.find(peerId);
+	for (const auto &id : locals) {
+		if (it != PendingTempMessages.end()) {
+			it->removeOne(id);
+		}
+	}
+	if (it != PendingTempMessages.end() && it->isEmpty()) {
+		PendingTempMessages.erase(it);
+	}
+	// The local messages of the files are the items of the album of the
+	// message (in the order of the files), not shown again.
+	auto first = true;
+	for (auto i = 0; i != int(locals.size()); ++i) {
+		const auto item = session->data().message(peerId, locals[i]);
+		if (!item) {
+			continue;
+		}
+		item->mtsLinkSetSending(false);
+		if (i < int(realMsg.files.size())) {
+			ApplySentFile(session, item, realMsg.files[i]);
+		}
+		if (first) {
+			first = false;
+			item->setText(parseMentionedText(
+				realMsg.text, realMsg.markdown, realMsg.mentions, session));
+			registerMessageId(peerId, locals[i], realMsg.id);
+			if (realMsg.isRead) {
+				setOutboxUnread(
+					session,
+					peerId,
+					locals[i],
+					realMsg.parentId,
+					!*realMsg.isRead);
+			}
+		} else {
+			item->setText({});
+			registerExtraFileMessageId(peerId, locals[i], realMsg.id, i);
+		}
+		session->data().requestItemTextRefresh(item);
+		item->invalidateChatListEntry();
+	}
+	if (!realMsg.parentId.isEmpty()) {
+		if (const auto mts = session->account().mtsLinkSession()
+			; mts && realMsg.authorId == mts->userId()) {
+			const auto chatId = peerIdToChatId(peerId);
+			markReadRequestSent(chatId);
+			mts->sending()->readMessage(chatId, realMsg.id);
+		}
+	}
+	return true;
+}
+
 bool replacePendingWithReal(
 		not_null<Main::Session*> session,
 		PeerId peerId,
@@ -7780,35 +7894,8 @@ bool replacePendingWithReal(
 		return false;
 	}
 	item->mtsLinkSetSending(false);
-	if (const auto media = item->media()) {
-		if (!realMsg.files.isEmpty()) {
-			const auto &f = realMsg.files.first();
-			if (const auto photo = media->photo()) {
-				const auto w = f.width > 0 ? f.width : 100;
-				const auto h = f.height > 0 ? f.height : 100;
-				photo->clearImages();
-				applyPhotoImages(photo, f.id, f.mime, w, h);
-			} else if (const auto doc = media->document()) {
-				LOG(("MtsLink Files: sent document %1 mime=%2 size=%3x%4 "
-					"thumbnail=%5"
-					).arg(f.id
-					).arg(f.mime
-					).arg(f.width
-					).arg(f.height
-					).arg(doc->hasThumbnail() ? 1 : 0));
-				doc->uploadingData = nullptr;
-				doc->setContentUrl(
-					fileDownloadBase() + f.id + u"/download"_q);
-				if (f.width > 0 && f.height > 0) {
-					doc->dimensions = QSize(f.width, f.height);
-				}
-				if (doc->isGifv()) {
-					// Saved and sent by the real file of MTS Link.
-					GifFiles.insert(doc->id, f);
-				}
-				session->data().requestItemResize(item);
-			}
-		}
+	if (!realMsg.files.isEmpty()) {
+		ApplySentFile(session, item, realMsg.files.first());
 	}
 	item->setText(parseMentionedText(
 		realMsg.text, realMsg.markdown, realMsg.mentions, session));
@@ -9271,8 +9358,17 @@ MtsLinkMessageContent convertMentionsForSending(
 	};
 	QList<StyleRange> styleRanges;
 
+	// The ``` of the code blocks (by the position).
 	QMap<int, QString> allMdMarkers;
-	QMap<int, QString> blockMdMarkers;
+	// The inline styles: their markers are nested (closed in the reverse
+	// order, reopened if still on) and closed at the end of each line.
+	struct InlineRange {
+		int offset = 0;
+		int length = 0;
+		QString marker;
+		bool styled = false; // Bold / italic / strike: by the style.
+	};
+	QList<InlineRange> inlineRanges;
 
 	// The code blocks: "CodeBlock" elements in the blocks (the new MTS Link
 	// format), ``` in the markdown for the clients without them.
@@ -9350,13 +9446,13 @@ MtsLinkMessageContent convertMentionsForSending(
 					inlineCodeRanges.push_back({ tag.offset, tag.length });
 				}
 				const auto mit = mdMap.constFind(tag.id);
-				if (mit != mdMap.constEnd()) {
-					allMdMarkers[tag.offset] += *mit;
-					allMdMarkers[tag.offset + tag.length] += *mit;
-					if (!styleMap.contains(tag.id)) {
-						blockMdMarkers[tag.offset] += *mit;
-						blockMdMarkers[tag.offset + tag.length] += *mit;
-					}
+				if (mit != mdMap.constEnd() && tag.length > 0) {
+					inlineRanges.push_back({
+						.offset = tag.offset,
+						.length = tag.length,
+						.marker = *mit,
+						.styled = styleMap.contains(tag.id),
+					});
 				}
 			}
 		}
@@ -9400,7 +9496,7 @@ MtsLinkMessageContent convertMentionsForSending(
 		}
 	}
 
-	if (hits.isEmpty() && styleRanges.isEmpty()
+	if (hits.isEmpty() && styleRanges.isEmpty() && inlineRanges.isEmpty()
 		&& allMdMarkers.isEmpty() && blockquoteRanges.isEmpty()) {
 		// The markdown of the plain text: escaped.
 		MtsLinkMessageContent plain;
@@ -9417,58 +9513,139 @@ MtsLinkMessageContent convertMentionsForSending(
 			? part
 			: EscapeMarkdownText(part);
 	};
-	const auto insertMarkers = [&](
-			const QMap<int, QString> &map,
-			int from, int to) -> QString {
-		QString segment;
-		int p = from;
-		for (auto it = map.lowerBound(from);
-			it != map.end() && it.key() <= to; ++it) {
-			if (it.key() > p) {
-				segment += plain(p, it.key() - p);
-			}
-			segment += it.value();
-			p = it.key();
-		}
-		if (to > p) {
-			segment += plain(p, to - p);
-		}
-		return segment;
+	// The inline styles on at a position (not in the code blocks), the
+	// longer ones first (opened before, closed after).
+	const auto inCodeBlock = [&](int pos) {
+		return ranges::any_of(codeRanges, [&](const CodeRange &c) {
+			return (pos >= c.offset) && (pos < c.offset + c.length);
+		});
 	};
+	const auto activeAt = [&](int pos) {
+		auto result = std::vector<int>();
+		if (inCodeBlock(pos)) {
+			return result;
+		}
+		for (auto i = 0; i != int(inlineRanges.size()); ++i) {
+			const auto &r = inlineRanges[i];
+			if (r.offset <= pos && pos < r.offset + r.length) {
+				result.push_back(i);
+			}
+		}
+		ranges::sort(result, [&](int a, int b) {
+			const auto &ra = inlineRanges[a];
+			const auto &rb = inlineRanges[b];
+			const auto ea = ra.offset + ra.length;
+			const auto eb = rb.offset + rb.length;
+			return (ea != eb) ? (ea > eb) : (a < b);
+		});
+		return result;
+	};
+
+	// The quoted lines (by their index in the text).
+	QSet<int> quotedLines;
+	for (const auto &bq : blockquoteRanges) {
+		const auto startLine = text.left(bq.offset).count('\n');
+		const auto endLine = text.left(bq.offset + bq.length).count('\n');
+		for (int l = startLine; l <= endLine; ++l) {
+			quotedLines.insert(l);
+		}
+	}
+
+	// The segments: by the styles, the links, the code and the lines.
+	QSet<int> mdSplits;
+	mdSplits.insert(0);
+	mdSplits.insert(text.size());
+	for (const auto &r : inlineRanges) {
+		mdSplits.insert(r.offset);
+		mdSplits.insert(r.offset + r.length);
+	}
+	for (const auto &h : hits) {
+		mdSplits.insert(h.offset);
+		mdSplits.insert(h.offset + h.length);
+	}
+	for (auto i = allMdMarkers.cbegin(); i != allMdMarkers.cend(); ++i) {
+		mdSplits.insert(i.key());
+	}
+	for (auto i = 0; i != int(text.size()); ++i) {
+		if (text[i] == '\n') {
+			mdSplits.insert(i);
+			mdSplits.insert(i + 1);
+		}
+	}
+	auto mdPoints = mdSplits.values();
+	std::sort(mdPoints.begin(), mdPoints.end());
 
 	// Build markdown text field.
 	QString mtsText;
 	{
-		int pos = 0;
-		for (const auto &hit : hits) {
-			mtsText += insertMarkers(allMdMarkers, pos, hit.offset);
-			if (hit.type == HitType::Mention) {
-				mtsText += u"<@u:"_q + hit.uuid + u">"_q;
+		auto stack = std::vector<int>();
+		const auto closeTo = [&](int size) {
+			while (int(stack.size()) > size) {
+				mtsText += inlineRanges[stack.back()].marker;
+				stack.pop_back();
+			}
+		};
+		auto line = 0;
+		auto lineStart = true;
+		for (int si = 0; si != int(mdPoints.size()); ++si) {
+			const auto from = mdPoints[si];
+			const auto fence = allMdMarkers.constFind(from);
+			if (fence != allMdMarkers.cend()) {
+				closeTo(0);
+				mtsText += *fence;
+			}
+			if (si + 1 == int(mdPoints.size())) {
+				break;
+			}
+			const auto to = mdPoints[si + 1];
+			if (from >= to) {
+				continue;
+			}
+			if (to == from + 1 && text[from] == '\n') {
+				closeTo(0);
+				mtsText += '\n';
+				++line;
+				lineStart = true;
+				continue;
+			}
+			const auto inHit = ranges::find_if(hits, [&](const TagHit &h) {
+				return (from >= h.offset) && (from < h.offset + h.length);
+			});
+			if (inHit != hits.end() && from != inHit->offset) {
+				continue;
+			}
+			if (lineStart) {
+				lineStart = false;
+				if (quotedLines.contains(line)) {
+					mtsText += u"> "_q;
+				}
+			}
+			// Closed the styles not on now (and the ones over them).
+			const auto active = activeAt(from);
+			auto keep = 0;
+			while (keep < int(stack.size())
+				&& ranges::contains(active, stack[keep])) {
+				++keep;
+			}
+			closeTo(keep);
+			for (const auto index : active) {
+				if (!ranges::contains(stack, index)) {
+					mtsText += inlineRanges[index].marker;
+					stack.push_back(index);
+				}
+			}
+			if (inHit != hits.end()) {
+				if (inHit->type == HitType::Mention) {
+					mtsText += u"<@u:"_q + inHit->uuid + u">"_q;
+				} else {
+					const auto lt = text.mid(inHit->offset, inHit->length);
+					mtsText += u"["_q + lt + u"]("_q + inHit->url + u")"_q;
+				}
 			} else {
-				const auto lt = text.mid(hit.offset, hit.length);
-				mtsText += u"["_q + lt + u"]("_q + hit.url + u")"_q;
-			}
-			pos = hit.offset + hit.length;
-		}
-		mtsText += insertMarkers(allMdMarkers, pos, text.size());
-	}
-
-	if (!blockquoteRanges.isEmpty()) {
-		QSet<int> quotedLines;
-		for (const auto &bq : blockquoteRanges) {
-			const auto startLine = text.left(bq.offset).count('\n');
-			const auto endLine = text.left(bq.offset + bq.length).count('\n');
-			for (int l = startLine; l <= endLine; ++l) {
-				quotedLines.insert(l);
+				mtsText += plain(from, to - from);
 			}
 		}
-		auto lines = mtsText.split('\n');
-		for (int i = 0; i < lines.size(); ++i) {
-			if (quotedLines.contains(i)) {
-				lines[i] = u"> "_q + lines[i];
-			}
-		}
-		mtsText = lines.join('\n');
+		closeTo(0);
 	}
 
 	// Build blocks: split text by style and special boundaries.
@@ -9486,6 +9663,17 @@ MtsLinkMessageContent convertMentionsForSending(
 	for (const auto &c : codeRanges) {
 		splitSet.insert(c.offset);
 		splitSet.insert(c.offset + c.length);
+	}
+	for (const auto &r : inlineRanges) {
+		splitSet.insert(r.offset);
+		splitSet.insert(r.offset + r.length);
+	}
+	// The line breaks apart: no style over them, "> " after them.
+	for (auto i = 0; i != int(text.size()); ++i) {
+		if (text[i] == '\n') {
+			splitSet.insert(i);
+			splitSet.insert(i + 1);
+		}
 	}
 	// The quoted lines start with "> " in the blocks as well, the other
 	// clients show the blocks.
@@ -9562,13 +9750,23 @@ MtsLinkMessageContent convertMentionsForSending(
 			} else {
 				const auto lt = text.mid(
 					inHit->offset, inHit->length);
+				// The style of the link (bold, italic): of its text.
+				auto inner = QJsonObject{ { u"text"_q, lt } };
+				auto linkStyle = QJsonObject();
+				for (const auto &sr : styleRanges) {
+					if (sr.offset <= from && from < sr.offset + sr.length) {
+						linkStyle[sr.name] = true;
+					}
+				}
+				if (!linkStyle.isEmpty()) {
+					inner[u"style"_q] = linkStyle;
+				}
 				blocks.append(QJsonObject{
 					{u"type"_q, u"LinkElement"_q},
 					{u"value"_q, QJsonObject{
 						{u"elements"_q, QJsonArray{QJsonObject{
 							{u"type"_q, u"TextElement"_q},
-							{u"value"_q, QJsonObject{
-								{u"text"_q, lt}}},
+							{u"value"_q, inner},
 						}}},
 						{u"url"_q, inHit->url},
 					}},
@@ -9584,13 +9782,32 @@ MtsLinkMessageContent convertMentionsForSending(
 			}
 		}
 
-		const auto segText = insertMarkers(blockMdMarkers, from, to);
+		if (to == from + 1 && text[from] == '\n') {
+			blocks.append(QJsonObject{
+				{u"type"_q, u"TextElement"_q},
+				{u"value"_q, QJsonObject{ { u"text"_q, u"\n"_q } }},
+			});
+			continue;
+		}
+		// The markers not of the style (underline, spoiler, code) around
+		// the text of the segment.
+		auto opening = QString();
+		auto closing = QString();
+		for (const auto index : activeAt(from)) {
+			const auto &r = inlineRanges[index];
+			if (!r.styled) {
+				opening += r.marker;
+				closing = r.marker + closing;
+			}
+		}
+		const auto segText = opening + plain(from, to - from) + closing;
 		if (segText.isEmpty()) continue;
 
+		// The "> " of a quoted line apart, not styled ("**> text**" is not
+		// a quote).
+		quotePrefix(from);
 		QJsonObject value;
-		value[u"text"_q] = (quotedLineStarts.contains(from)
-			? u"> "_q
-			: QString()) + segText;
+		value[u"text"_q] = segText;
 		if (!style.isEmpty()) {
 			value[u"style"_q] = style;
 		}

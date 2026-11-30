@@ -1315,6 +1315,103 @@ void AddConfirmedLocalPlaceholder(const ConfirmedLocalFile &local) {
 
 } // namespace
 
+namespace {
+
+// MTS Link: the files of an album are uploaded one by one (each shown by
+// its local message), sent as one message when all of them are uploaded.
+struct MtsLinkAlbumPart {
+	int index = 0;
+	MsgId localId = 0;
+	QString fileId; // Empty if the upload failed.
+	QString caption;
+	QJsonArray blocks; // The formatting of the caption.
+	QJsonArray mentionsMeta;
+	QString clientId;
+};
+
+struct MtsLinkAlbumSend {
+	std::vector<MtsLinkAlbumPart> parts;
+};
+
+base::flat_map<uint64, MtsLinkAlbumSend> MtsLinkAlbumSends;
+
+void MtsLinkAlbumPartDone(
+		not_null<Main::Session*> session,
+		uint64 albumId,
+		int total,
+		MtsLinkAlbumPart part,
+		PeerId peerId,
+		const QString &chatId,
+		const QString &replyMsgId,
+		const QString &parentMtsId) {
+	auto &send = MtsLinkAlbumSends[albumId];
+	send.parts.push_back(std::move(part));
+	if (int(send.parts.size()) < total) {
+		return;
+	}
+	auto parts = base::take(send.parts);
+	MtsLinkAlbumSends.remove(albumId);
+	ranges::sort(parts, ranges::less(), &MtsLinkAlbumPart::index);
+	auto fileIds = QStringList();
+	auto captions = std::vector<const MtsLinkAlbumPart*>();
+	auto sent = std::vector<MtsLinkAlbumPart>();
+	for (auto &part : parts) {
+		if (part.fileId.isEmpty()) {
+			continue;
+		}
+		fileIds.push_back(part.fileId);
+		sent.push_back(part);
+	}
+	for (const auto &part : sent) {
+		if (!part.caption.isEmpty()) {
+			captions.push_back(&part);
+		}
+	}
+	// One caption (as usual): with its formatting, a few: their texts.
+	auto text = QString();
+	auto blocks = QJsonArray();
+	auto mentionsMeta = QJsonArray();
+	if (captions.size() == 1) {
+		text = captions.front()->caption;
+		blocks = captions.front()->blocks;
+		mentionsMeta = captions.front()->mentionsMeta;
+	} else {
+		auto texts = QStringList();
+		for (const auto part : captions) {
+			texts.push_back(part->caption);
+		}
+		text = texts.join(QChar('\n'));
+	}
+	if (sent.empty()) {
+		return;
+	}
+	const auto &first = sent.front();
+	auto others = QVector<MsgId>();
+	for (auto i = 1; i < int(sent.size()); ++i) {
+		others.push_back(sent[i].localId);
+		if (!sent[i].clientId.isEmpty()) {
+			// A send to a thread: by the client id of the first file.
+			[[maybe_unused]] const auto taken
+				= MtsLink::takePendingThreadSend(sent[i].clientId);
+		}
+	}
+	const auto clientId = MtsLink::trackSend(
+		session,
+		peerId,
+		first.localId,
+		chatId,
+		text,
+		blocks,
+		mentionsMeta,
+		replyMsgId,
+		fileIds,
+		parentMtsId,
+		first.clientId);
+	MtsLink::setSendAlbumLocals(clientId, std::move(others));
+}
+
+} // namespace
+
 void SendConfirmedFile(
 		not_null<Main::Session*> session,
 		const std::shared_ptr<FilePrepareResult> &file) {
@@ -1397,6 +1494,11 @@ void SendConfirmedFile(
 		}
 
 		const auto caption = file->caption.text.trimmed();
+		// The caption with its formatting (as the text of a message).
+		const auto content = MtsLink::convertMentionsForSending(
+			file->caption,
+			session);
+		const auto sendCaption = content.text.trimmed();
 		if (file->to.replaceMediaOf) {
 			// No files in the edit of MTS Link (Chat.UpdateMessage ignores
 			// them): not sent as a new message (it went to the chat, out of
@@ -1461,6 +1563,19 @@ void SendConfirmedFile(
 
 		const auto tempId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 		const auto peerId = file->to.peer;
+		// The files of an album: one message with all of them (the local
+		// ones of the files are shown as an album while uploading).
+		const auto album = file->album.lock();
+		const auto albumId = (album && album->items.size() > 1)
+			? album->groupId
+			: uint64(0);
+		const auto albumTotal = albumId ? int(album->items.size()) : 0;
+		const auto albumIndex = albumId
+			? int(ranges::find(
+				album->items,
+				file->taskId,
+				&SendingAlbum::Item::taskId) - begin(album->items))
+			: 0;
 		const auto fileSize = qint64(fileContent.size());
 		// An image sent as a file: its preview from the content (the CDN
 		// one of the local file doesn't exist, the real one comes later).
@@ -1525,6 +1640,11 @@ void SendConfirmedFile(
 				}
 			}
 			msg.files.push_back(std::move(fileData));
+			// Not the group of the sending album of Telegram (its items are
+			// removed from it by the group, these are not in it).
+			msg.localGroupedId = albumId
+				? (albumId ^ 0x4D54534C696E6B00ULL)
+				: uint64(0);
 			const auto item = MtsLink::addMessage(session, msg, isThreadSend);
 			if (item) {
 				if (const auto media = item->media()) {
@@ -1582,6 +1702,8 @@ void SendConfirmedFile(
 		}
 		const auto tempMsgId = MsgId(
 			MtsLink::uuidToBareId(tempId) & 0x7FFFFFFFLL);
+		if (albumId) {
+		}
 		if (isThreadSend) {
 			MtsLink::addPendingThreadSend(clientId);
 		} else {
@@ -1653,14 +1775,34 @@ void SendConfirmedFile(
 						result.id,
 						fileContent);
 				}
+				if (albumId) {
+					MtsLinkAlbumPartDone(
+						session,
+						albumId,
+						albumTotal,
+						{
+							.index = albumIndex,
+							.localId = tempMsgId,
+							.fileId = result.id,
+							.caption = sendCaption,
+							.blocks = content.blocks,
+							.mentionsMeta = content.mentionsMeta,
+							.clientId = clientId,
+						},
+						peerId,
+						chatId,
+						replyMsgId,
+						parentMtsId);
+					return;
+				}
 				MtsLink::trackSend(
 					session,
 					peerId,
 					tempMsgId,
 					chatId,
-					caption,
-					QJsonArray(),
-					QJsonArray(),
+					sendCaption,
+					content.blocks,
+					content.mentionsMeta,
 					replyMsgId,
 					QStringList{ result.id },
 					parentMtsId,
@@ -1671,6 +1813,18 @@ void SendConfirmedFile(
 					.arg(file->filename, error));
 				clearPhotoUploading();
 				MtsLink::markLocalFailed(session, peerId, tempMsgId);
+				if (albumId) {
+					// The other files of the album are sent without it.
+					MtsLinkAlbumPartDone(
+						session,
+						albumId,
+						albumTotal,
+						{ .index = albumIndex, .localId = tempMsgId },
+						peerId,
+						chatId,
+						replyMsgId,
+						parentMtsId);
+				}
 			},
 			[=](qint64 sent, qint64 total) {
 				const auto item = session->data().message(
