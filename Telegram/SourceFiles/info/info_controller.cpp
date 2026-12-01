@@ -584,18 +584,22 @@ rpl::producer<SparseIdsMergedSlice> Controller::mediaSource(
 			limitAfter);
 	}
 
+	// MTS Link: all the known media, sorted by the date.
+	const auto key = SparseIdsMergedSlice::Key(
+		query.peerId,
+		query.topicRootId,
+		query.monoforumPeerId,
+		query.migratedPeerId,
+		aroundId);
+	const auto session = &this->session();
 	return SharedMediaMergedViewer(
-		&session(),
-		SharedMediaMergedKey(
-			SparseIdsMergedSlice::Key(
-				query.peerId,
-				query.topicRootId,
-				query.monoforumPeerId,
-				query.migratedPeerId,
-				aroundId),
-			query.type),
-		limitBefore,
-		limitAfter);
+		session,
+		SharedMediaMergedKey(key, query.type),
+		kMtsLinkMediaLimit,
+		kMtsLinkMediaLimit
+	) | rpl::map([=](SparseIdsMergedSlice &&slice) {
+		return MtsLinkChronologicalSlice(session, key, slice);
+	});
 }
 
 std::any &Controller::stepDataReference() {

@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "mtslink/data_adapters.h"
 #include "storage/storage_facade.h"
 
 namespace {
@@ -499,6 +500,45 @@ std::optional<FullMsgId> SharedMediaWithLastSlice::LastFullMsgId(
 	return slice[slice.size() - 1];
 }
 
+SparseIdsMergedSlice MtsLinkChronologicalSlice(
+		not_null<Main::Session*> session,
+		SparseIdsMergedSlice::Key key,
+		const SparseIdsMergedSlice &slice) {
+	struct Entry {
+		TimeId date = 0;
+		int order = 0;
+		MsgId id = 0;
+	};
+	auto entries = std::vector<Entry>();
+	entries.reserve(slice.size());
+	for (auto i = 0, count = slice.size(); i != count; ++i) {
+		const auto fullId = slice[i];
+		if (fullId.peer != key.peerId) {
+			continue;
+		}
+		const auto item = session->data().message(fullId);
+		entries.push_back({
+			.date = item ? item->date() : TimeId(0),
+			.order = MtsLink::albumPartOrder(fullId.peer, fullId.msg),
+			.id = fullId.msg,
+		});
+	}
+	ranges::sort(entries, [](const Entry &a, const Entry &b) {
+		return (a.date != b.date)
+			? (a.date < b.date)
+			: (a.order != b.order)
+			? (a.order < b.order)
+			: (a.id < b.id);
+	});
+	auto ids = entries | ranges::views::transform(
+		&Entry::id
+	) | ranges::to_vector;
+	const auto count = int(ids.size());
+	return SparseIdsMergedSlice(
+		key,
+		SparseUnsortedIdsSlice(std::move(ids), count, 0, 0));
+}
+
 rpl::producer<SharedMediaWithLastSlice> SharedMediaWithLastViewer(
 		not_null<Main::Session*> session,
 		SharedMediaWithLastSlice::Key key,
@@ -551,12 +591,16 @@ rpl::producer<SharedMediaWithLastSlice> SharedMediaWithLastViewer(
 					std::nullopt));
 			});
 		}
+		const auto mergedKey = viewerKey.mergedKey;
 		return rpl::combine(
 			SharedMediaMergedViewer(
 				session,
 				std::move(viewerKey),
-				limitBefore,
-				limitAfter),
+				kMtsLinkMediaLimit,
+				kMtsLinkMediaLimit
+			) | rpl::map([=](SparseIdsMergedSlice &&slice) {
+				return MtsLinkChronologicalSlice(session, mergedKey, slice);
+			}),
 			SharedMediaMergedViewer(
 				session,
 				SharedMediaMergedKey(

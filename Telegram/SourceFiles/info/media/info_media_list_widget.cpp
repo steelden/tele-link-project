@@ -2678,12 +2678,11 @@ std::vector<ListSection>::iterator ListWidget::findSectionByItem(
 	if (_sections.size() < 2) {
 		return _sections.begin();
 	}
-	Assert(_sectionsSortedById);
-	return ranges::lower_bound(
-		_sections,
-		GetUniversalId(item),
-		std::greater<>(),
-		[](const Section &section) { return section.minId(); });
+	// MTS Link: the ids are not chronological (the sections are by the
+	// date), the section with the item is looked for in each of them.
+	return ranges::find_if(_sections, [&](const Section &section) {
+		return section.findItemByItem(item).has_value();
+	});
 }
 
 auto ListWidget::findSectionAfterTop(

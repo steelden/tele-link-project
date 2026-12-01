@@ -67,6 +67,14 @@ rpl::producer<SparseIdsMergedSlice> SharedMediaMergedViewer(
 	int limitBefore,
 	int limitAfter);
 
+// MTS Link: the message ids are not chronological (by the hash of the
+// message id), the media are sorted by the date (an album by its order).
+inline constexpr auto kMtsLinkMediaLimit = 100000;
+[[nodiscard]] SparseIdsMergedSlice MtsLinkChronologicalSlice(
+	not_null<Main::Session*> session,
+	SparseIdsMergedSlice::Key key,
+	const SparseIdsMergedSlice &slice);
+
 class SharedMediaWithLastSlice {
 public:
 	using Type = Storage::SharedMediaType;

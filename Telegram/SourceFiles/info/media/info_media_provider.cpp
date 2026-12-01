@@ -345,6 +345,12 @@ bool Provider::isMyItem(not_null<const HistoryItem*> item) {
 bool Provider::isAfter(
 		not_null<const HistoryItem*> a,
 		not_null<const HistoryItem*> b) {
+	// MTS Link: the ids are not chronological, the list is by the date.
+	const auto i = _slice.indexOf(a->fullId());
+	const auto j = _slice.indexOf(b->fullId());
+	if (i && j) {
+		return (*i < *j);
+	}
 	return (GetUniversalId(a) < GetUniversalId(b));
 }
 
@@ -599,6 +605,35 @@ void Provider::applyDragSelection(
 		bool skipFrom,
 		not_null<const HistoryItem*> tillItem,
 		bool skipTill) {
+	// MTS Link: the ids are not chronological, select by the place in the
+	// list (by the date).
+	const auto fromIndex = _slice.indexOf(fromItem->fullId());
+	const auto tillIndex = _slice.indexOf(tillItem->fullId());
+	if (fromIndex && tillIndex) {
+		const auto from = *fromIndex - (skipFrom ? 1 : 0);
+		const auto till = *tillIndex - (skipTill ? 0 : 1);
+		const auto inRange = [&](not_null<const HistoryItem*> item) {
+			const auto index = _slice.indexOf(item->fullId());
+			return index && (*index <= from) && (*index > till);
+		};
+		for (auto i = selected.begin(); i != selected.end();) {
+			if (!inRange(i->first)) {
+				i = selected.erase(i);
+			} else {
+				++i;
+			}
+		}
+		for (auto &layoutItem : _layouts) {
+			const auto item = layoutItem.second.item->getItem();
+			if (inRange(item)) {
+				ChangeItemSelection(
+					selected,
+					item,
+					computeSelectionData(item, FullSelection));
+			}
+		}
+		return;
+	}
 	const auto fromId = GetUniversalId(fromItem) - (skipFrom ? 1 : 0);
 	const auto tillId = GetUniversalId(tillItem) - (skipTill ? 0 : 1);
 	for (auto i = selected.begin(); i != selected.end();) {
