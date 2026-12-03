@@ -105,6 +105,14 @@ void requestMessageData(
 	PeerId peerId,
 	MsgId msgId,
 	Fn<void()> done);
+// The replied message of a message in a thread: in the chat, else in the
+// thread (the replies of a thread are not in the chat messages).
+void requestReplyMessageData(
+	not_null<Main::Session*> session,
+	PeerId peerId,
+	MsgId msgId,
+	MsgId threadRootId,
+	Fn<void()> done);
 [[nodiscard]] bool isThreadSubscribed(
 	not_null<Main::Session*> session,
 	PeerId parentPeerId,
@@ -531,6 +539,9 @@ void shortenAndCopy(
 	const QString &fullUrl);
 
 void registerThreadRoot(PeerId peerId, MsgId msgId, MsgId rootId);
+// A replied message made from its copy in a reply: not in any list (the
+// thread loads the message itself when it comes to it).
+[[nodiscard]] bool isRepliedCopy(PeerId peerId, MsgId msgId);
 [[nodiscard]] MsgId threadRootFor(PeerId peerId, MsgId msgId);
 
 struct ThreadScrollState {

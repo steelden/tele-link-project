@@ -603,6 +603,7 @@ void HistoryMessageReply::updateData(
 	const auto peerId = _fields.externalPeerId
 		? _fields.externalPeerId
 		: holder->history()->peer->id;
+	auto reallyDeleted = false;
 	if (!resolvedMessage && _fields.messageId) {
 		resolvedMessage = holder->history()->owner().message(
 			peerId,
@@ -612,6 +613,7 @@ void HistoryMessageReply::updateData(
 				// Really it is deleted.
 				resolvedMessage = nullptr;
 				force = true;
+				reallyDeleted = true;
 			} else {
 				holder->history()->owner().registerDependentMessage(
 					holder,
@@ -632,6 +634,18 @@ void HistoryMessageReply::updateData(
 		} else if (maybe.error() == Data::NoStory::Deleted) {
 			force = true;
 		}
+	}
+
+	// MTS Link: the threads update the replies of all their messages at
+	// once (forced), the replied messages not loaded yet: such a reply is not
+	// "deleted" until its message is requested (and not found).
+	if (force
+		&& !reallyDeleted
+		&& !resolvedMessage
+		&& !_fields.storyId
+		&& IsServerMsgId(_fields.messageId)
+		&& !_requestedResolve) {
+		force = false;
 	}
 
 	const auto asExternal = displayAsExternal(holder);

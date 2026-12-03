@@ -264,7 +264,7 @@ MessageData Messages::parseMessage(const QJsonObject &obj) const {
 		};
 	}();
 
-	return {
+	auto result = MessageData{
 		.id = obj.value("id").toString(),
 		.chatId = obj.value("chatId").toString(),
 		.authorId = obj.value("authorId").toString(),
@@ -303,6 +303,15 @@ MessageData Messages::parseMessage(const QJsonObject &obj) const {
 		}(),
 		.callMeta = std::move(callMeta),
 	};
+	const auto replied = obj.value("repliedMessage").toObject();
+	if (!replied.value("id").toString().isEmpty()) {
+		auto copy = parseMessage(replied);
+		if (copy.chatId.isEmpty()) {
+			copy.chatId = result.chatId;
+		}
+		result.replied = std::make_shared<const MessageData>(std::move(copy));
+	}
+	return result;
 }
 
 FileData Messages::parseFile(const QJsonObject &obj) const {

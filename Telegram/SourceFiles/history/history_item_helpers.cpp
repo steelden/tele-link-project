@@ -573,9 +573,26 @@ void RequestDependentMessageItem(
 			item->updateDependencyItem();
 		}
 	};
-	history->session().api().requestMessageData(
-		(peerId ? history->owner().peer(peerId) : history->peer),
+	// MTS Link: the replied message of a thread reply may be in the thread.
+	const auto targetPeerId = peerId ? peerId : history->peer->id;
+	// The root: registered with the message, else the one the thread view
+	// set as the top of the reply.
+	const auto registeredRoot = MtsLink::threadRootFor(targetPeerId, item->id);
+	const auto topRoot = (item->replyToTop() != msgId)
+		? item->replyToTop()
+		: MsgId();
+	const auto threadRootId = (targetPeerId != history->peer->id)
+		? MsgId()
+		: registeredRoot
+		? registeredRoot
+		: topRoot
+		? topRoot
+		: item->topicRootId();
+	MtsLink::requestReplyMessageData(
+		session,
+		targetPeerId,
 		msgId,
+		threadRootId,
 		done);
 }
 

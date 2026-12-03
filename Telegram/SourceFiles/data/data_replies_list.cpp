@@ -38,8 +38,13 @@ namespace {
 // all the items are in the list, or the comment is not shown at all.
 void PushMtsLinkItem(
 		std::vector<MsgId> &list,
-		not_null<HistoryItem*> item) {
+		not_null<HistoryItem*> item,
+		MsgId rootId) {
+	const auto peerId = item->history()->peer->id;
 	const auto push = [&](MsgId id) {
+		// The messages from the cache have no parent: their thread is
+		// known by the list (a jump to a reply in the thread scrolls it).
+		MtsLink::registerThreadRoot(peerId, id, rootId);
 		if (!ranges::contains(list, id)) {
 			list.push_back(id);
 		}
@@ -432,6 +437,23 @@ bool RepliesList::buildFromData(not_null<Viewer*> viewer) {
 		loadAround(around);
 		return false;
 	}
+	// MTS Link: a jump to an older message of the thread (a reply quote):
+	// the older pages are loaded till it, then it is shown again.
+	if (isMtsLink
+		&& around
+		&& around != _rootId
+		&& around != Data::MinMessagePosition.fullId.msg
+		&& around != Data::MaxMessagePosition.fullId.msg
+		&& around != ShowAtUnreadMsgId
+		&& !(_divider && around == _divider->id)
+		&& !_mtsLinkSeekId
+		&& _skippedBefore.value_or(0) != 0
+		&& !ranges::contains(_list, around)
+		&& MtsLink::threadRootFor(_history->peer->id, around) == _rootId) {
+		_mtsLinkSeekId = around;
+		_mtsLinkSeekPages = 0;
+		loadBefore();
+	}
 	const auto i = [&] {
 		if (!around) {
 			return isMtsLink ? begin(_list) : end(_list);
@@ -526,10 +548,12 @@ bool RepliesList::applyUpdate(const MessageUpdate &update) {
 	const auto peerId = _history->peer->id;
 	const auto groupInList = MtsLink::hasChatId(peerId)
 		&& MtsLinkGroupInList(_list, update.item);
-	const auto inThread = update.item->inThread(_rootId)
-		|| (MtsLink::hasChatId(peerId)
-			&& MtsLink::threadRootFor(peerId, id) == _rootId)
-		|| groupInList;
+	// MTS Link: a replied message made from its copy is not in the list.
+	const auto inThread = !MtsLink::isRepliedCopy(peerId, id)
+		&& (update.item->inThread(_rootId)
+			|| (MtsLink::hasChatId(peerId)
+				&& MtsLink::threadRootFor(peerId, id) == _rootId)
+			|| groupInList);
 	const auto added = (update.flags & Flag::ReplyToTopAdded);
 	const auto i = ranges::lower_bound(_list, id, std::greater<>());
 	if (update.flags & Flag::Destroyed) {
@@ -789,7 +813,7 @@ void RepliesList::mtsLinkApplyAround(
 			const auto item = MtsLink::addMessage(
 				session, messages[i], true);
 			if (item) {
-				PushMtsLinkItem(_list, item);
+				PushMtsLinkItem(_list, item, _rootId);
 			} else {
 				// Temporary: a reply counted, not shown.
 				LOG(("MtsLink Thread: %1 message %2 (type %3, parent '%4') "
@@ -949,7 +973,7 @@ void RepliesList::loadBefore() {
 					const auto item = MtsLink::addMessage(
 						session, messages[i], true);
 					if (item) {
-						PushMtsLinkItem(_list, item);
+						PushMtsLinkItem(_list, item, _rootId);
 					}
 				}
 				auto &owner = _history->owner();
@@ -1350,7 +1374,7 @@ void RepliesList::mtsLinkApplyPage(
 	for (const auto &message : messages) {
 		const auto item = MtsLink::addMessage(session, message, true);
 		if (item) {
-			PushMtsLinkItem(_list, item);
+			PushMtsLinkItem(_list, item, _rootId);
 		}
 	}
 	_loadingHistorical = false;

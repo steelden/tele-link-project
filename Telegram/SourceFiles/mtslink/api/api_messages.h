@@ -12,6 +12,7 @@ based on Telegram Desktop.
 #include <QTimer>
 #include <QHash>
 #include <optional>
+#include <memory>
 
 namespace MtsLink {
 class Rpc;
@@ -107,6 +108,9 @@ struct MessageData {
 	int threadUnreadCount = 0;
 	std::optional<ForwardInfo> forward;
 	std::optional<CallMetadata> callMeta;
+	// The copy of the replied message the server gives with a reply (no
+	// chat, thread or date in it): its quote when it is not loaded.
+	std::shared_ptr<const MessageData> replied;
 };
 
 [[nodiscard]] FileData ParseFileData(const QJsonObject &obj);

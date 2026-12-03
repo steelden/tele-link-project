@@ -137,6 +137,10 @@ QHash<PeerId, std::vector<uint64>> ChatMembersMap;
 base::flat_set<std::pair<PeerId, QString>> MentionSearchRequested;
 QHash<PeerId, QVector<MsgId>> PendingTempMessages;
 QHash<QString, QPair<PeerId, MsgId>> MtsLinkIdToMsgMap;
+// The copies of the replied messages given with the replies (by the uuid).
+QHash<QString, std::shared_ptr<const Api::MessageData>> RepliedCopies;
+// The messages made from these copies (by makeMsgKey), till loaded.
+QSet<quint64> RepliedCopyItems;
 
 // The local id of a message by its MTS Link id: a sent message keeps the
 // id of its local message (a thread to it had no root otherwise).
@@ -4512,6 +4516,118 @@ void requestMessageData(
 	mts->messages()->loadAround(chatId, rootUuid, 2);
 }
 
+void rememberRepliedCopy(const Api::MessageData &src) {
+	if (!src.replied || src.replied->isDeleted) {
+		return;
+	}
+	auto copy = *src.replied;
+	if (copy.chatId.isEmpty()) {
+		copy.chatId = src.chatId;
+	}
+	if (!copy.createdAt) {
+		copy.createdAt = qint64(uuidV6Time(copy.id)) * 1000;
+	}
+	RepliedCopies.insert(
+		src.repliedMessageId,
+		std::make_shared<const Api::MessageData>(std::move(copy)));
+}
+
+void requestReplyMessageData(
+		not_null<Main::Session*> session,
+		PeerId peerId,
+		MsgId msgId,
+		MsgId threadRootId,
+		Fn<void()> done) {
+	const auto weak = base::make_weak(session);
+	const auto finish = [=] {
+		if (done) {
+			done();
+		}
+	};
+	const auto inThread = [=] {
+		const auto strong = weak.get();
+		if (!strong) {
+			return;
+		} else if (strong->data().message(peerId, msgId)) {
+			finish();
+			return;
+		}
+		// Not in the chat: the copy given with the reply (a message of a
+		// thread), shown neither in the chat nor in the thread list (no
+		// parent: it would be added there as the newest message). Its thread
+		// is known for the jump to it: the thread of the reply.
+		const auto copy = RepliedCopies.value(
+			msgIdToMtsLinkId(peerId, msgId));
+		if (copy && copy->chatId == peerIdToChatId(peerId)) {
+			if (const auto item = addMessage(strong, *copy, true)) {
+				RepliedCopyItems.insert(
+					makeMsgKey(item->history()->peer->id, item->id));
+			}
+			if (threadRootId) {
+				registerThreadRoot(peerId, msgId, threadRootId);
+			}
+			finish();
+			return;
+		}
+		const auto mts = strong->account().mtsLinkSession();
+		const auto chatId = peerIdToChatId(peerId);
+		const auto targetUuid = msgIdToMtsLinkId(peerId, msgId);
+		const auto parentUuid = threadRootId
+			? msgIdToMtsLinkId(peerId, threadRootId)
+			: QString();
+		if (!mts
+			|| !mts->messages()
+			|| chatId.isEmpty()
+			|| targetUuid.isEmpty()
+			|| parentUuid.isEmpty()
+			|| parentUuid == targetUuid) {
+			finish();
+			return;
+		}
+		const auto messages = mts->messages();
+		const auto apply = [=](
+				const QList<Api::MessageData> &list,
+				const QList<Api::MemberProfile> &profiles) {
+			const auto strong = weak.get();
+			if (!strong) {
+				return;
+			}
+			for (const auto &p : profiles) {
+				applyUserData(strong, p);
+			}
+			for (const auto &message : list) {
+				if (message.id == targetUuid) {
+					addMessage(strong, message, true);
+				}
+			}
+			finish();
+		};
+		// The reply before the target, then two "After" it: the target is
+		// the first of them (the first reply: "After" the parent itself).
+		messages->loadThreadPage(
+			chatId,
+			parentUuid,
+			targetUuid,
+			false,
+			1,
+			[=](
+					QList<Api::MessageData> before,
+					QList<Api::MemberProfile>) {
+				const auto from = before.isEmpty()
+					? parentUuid
+					: before.front().id;
+				messages->loadThreadPage(
+					chatId,
+					parentUuid,
+					from,
+					true,
+					2,
+					apply);
+			});
+	};
+	requestMessageData(session, peerId, msgId, inThread);
+}
+
 bool isThreadSubscribed(
 		not_null<Main::Session*> session,
 		PeerId parentPeerId,
@@ -5626,6 +5742,7 @@ HistoryItem *addMessage(
 
 	const auto msgBareId = uuidToBareId(src.id);
 	const auto msgId = MsgId(msgBareId & 0x7FFFFFFFLL);
+	RepliedCopyItems.remove(makeMsgKey(chatPeerId, msgId));
 
 	const auto fromBareId = uuidToBareId(src.authorId);
 	const auto fromPeerId = PeerId(::UserId(fromBareId));
@@ -5675,6 +5792,7 @@ HistoryItem *addMessage(
 	};
 
 	if (!src.repliedMessageId.isEmpty()) {
+		rememberRepliedCopy(src);
 		const auto it = MtsLinkIdToMsgMap.constFind(src.repliedMessageId);
 		const auto replyMsgId = (it != MtsLinkIdToMsgMap.constEnd())
 			? it.value().second
@@ -5957,6 +6075,7 @@ bool addOlderMessages(
 		};
 
 		if (!src.repliedMessageId.isEmpty()) {
+			rememberRepliedCopy(src);
 			const auto it = MtsLinkIdToMsgMap.constFind(
 				src.repliedMessageId);
 			const auto replyMsgId = (it != MtsLinkIdToMsgMap.constEnd())
@@ -8033,6 +8152,10 @@ void shortenAndCopy(
 				QGuiApplication::clipboard()->setText(shortUrl);
 			}
 		});
+}
+
+bool isRepliedCopy(PeerId peerId, MsgId msgId) {
+	return RepliedCopyItems.contains(makeMsgKey(peerId, msgId));
 }
 
 void registerThreadRoot(PeerId peerId, MsgId msgId, MsgId rootId) {
