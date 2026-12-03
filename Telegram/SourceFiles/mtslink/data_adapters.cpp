@@ -1244,6 +1244,31 @@ void applyUserpic(
 	return !peer->userpicPhotoUnknown() && peer->userpicPhotoId();
 }
 
+// The avatar file of a peer: set in this run or restored from the local
+// storage (the self user: its profile is loaded only when opened), there the
+// file is in the url of the userpic.
+[[nodiscard]] QString KnownUserpicFileId(not_null<PeerData*> peer) {
+	const auto i = UserpicFileIds.constFind(peer->id);
+	if (i != UserpicFileIds.cend()) {
+		return *i;
+	} else if (!HasKnownUserpic(peer)) {
+		return QString();
+	}
+	const auto location = peer->userpicLocation();
+	const auto plain = std::get_if<PlainUrlLocation>(&location.file().data);
+	if (!plain) {
+		return QString();
+	}
+	const auto base = avatarCdnBase();
+	const auto suffix = u"_s.jpg"_q;
+	if (!plain->url.startsWith(base) || !plain->url.endsWith(suffix)) {
+		return QString();
+	}
+	return plain->url.mid(
+		base.size(),
+		plain->url.size() - base.size() - suffix.size());
+}
+
 } // namespace
 
 // A userpic restored from the local storage (the self user) or set before:
@@ -1256,6 +1281,10 @@ void ensureUserpicFor(not_null<PeerData*> peer, const QString &fileId) {
 	if (peer->userpicPhotoId() == photoId) {
 		UserpicFileIds.insert(peer->id, fileId);
 		ensureUserpicPhoto(peer, photoId, fileId);
+		// The threads of the user (shown with its userpic) listed before.
+		if (peer->isUser()) {
+			applyUserpicToThreads(peer, fileId);
+		}
 	} else if (!HasKnownUserpic(peer)) {
 		applyUserpic(peer, fileId, __LINE__);
 	}
@@ -2783,7 +2812,10 @@ void applyThreadsList(
 			const auto authorBare = uuidToBareId(authorUuidForMap);
 			const auto authorPeerId = PeerId(::UserId(authorBare));
 			ThreadAuthorMap.insert(peerId, authorPeerId);
-			const auto authorFileId = UserpicFileIds.value(authorPeerId);
+			const auto authorPeer = session->data().peerLoaded(authorPeerId);
+			const auto authorFileId = authorPeer
+				? KnownUserpicFileId(authorPeer)
+				: UserpicFileIds.value(authorPeerId);
 			if (!authorFileId.isEmpty()) {
 				applyUserpic(channel, authorFileId, __LINE__);
 			}

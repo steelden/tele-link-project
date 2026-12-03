@@ -241,8 +241,14 @@ PeerData *readPeer(
 
 			user->setPhone(phone);
 			user->setName(first, last, pname, username);
-			if (streamAppVersion >= 2008007) {
-				user->setFlags(UserDataFlags::from_raw(flags));
+			// TeleLink: its versions (1.x) are lower than the one the raw
+			// flags were saved since (2.8.7), but it always saved them raw:
+			// read as the old MTP flags, Self became Deleted (the ghost).
+			// MTS Link has no deleted users: the Deleted saved that way is
+			// dropped.
+			if (true || streamAppVersion >= 2008007) {
+				user->setFlags(UserDataFlags::from_raw(flags)
+					& ~UserDataFlag::Deleted);
 			} else {
 				using Saved = MTPDuser::Flag;
 				using Flag = UserDataFlag;
@@ -312,7 +318,8 @@ PeerData *readPeer(
 			// So we don't restore the version field, info is still unknown.
 			chat->setVersion(0);
 
-			if (streamAppVersion >= 2008007) {
+			// TeleLink: the flags are always saved raw (see the user above).
+			if (true || streamAppVersion >= 2008007) {
 				chat->setFlags(ChatDataFlags::from_raw(flags));
 			} else {
 				const auto oldForbidden = ((uint32(field2) & 0xFF) == 1);
