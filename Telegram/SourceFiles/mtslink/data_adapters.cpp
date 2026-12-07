@@ -128,6 +128,9 @@ QHash<PeerId, QString> OldestLoadedMsgMap;
 QHash<PeerId, MsgId> ThreadLastComments;
 // The last comment id asked (in the cache, then on the server) by thread.
 QHash<PeerId, QString> ThreadLastCommentAsked;
+[[nodiscard]] Storage::Cache::Key threadLastCommentCacheKey(
+	const QString &chatId,
+	const QString &parentId);
 constexpr auto kMtsLinkThreadLastCommentTag
 	= uint64(0xBC0F'0000'0000'0000ULL);
 QHash<uint64, QString> UserBareIdToUuidMap;
@@ -6904,6 +6907,24 @@ void handleChatEvent(
 				value,
 				newMarkdown,
 				mentions);
+			// The last comment: the preview of the thread row (its text is
+			// kept by the row of the thread, not of the chat).
+			applyEditToCachedMessages(
+				session,
+				threadLastCommentCacheKey(chatId, parentId),
+				messageId,
+				value,
+				newMarkdown,
+				mentions);
+			const auto threadPeer = ThreadReverseMap.value(
+				{ chatPeerId, localMsgId(parentId) });
+			if (existing && threadPeer) {
+				if (const auto thread = session->data().historyLoaded(
+						threadPeer)) {
+					thread->lastItemDialogsView().itemInvalidated(existing);
+					thread->updateChatListEntry();
+				}
+			}
 		}
 	} else if (type == "MessageFileDeletedV2Event") {
 		const auto messageId = value.value("messageId").toString();
