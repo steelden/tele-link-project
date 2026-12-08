@@ -2290,6 +2290,13 @@ bool HistoryWidget::suppressSendAction() const {
 }
 
 void HistoryWidget::fieldChanged() {
+	// Temporary: the text left after sending a pasted image.
+	if (_sendFilesBox) {
+		LOG(("MtsLink Paste: field changed with the files box, %1 chars, "
+			"focus=%2"
+			).arg(_field->getLastText().size()
+			).arg(_field->hasFocus() ? 1 : 0));
+	}
 	if (_stashHintManager) {
 		const auto save = bool(
 			_textUpdateEvents & TextUpdateEvent::SaveDraft);
@@ -8519,6 +8526,9 @@ bool HistoryWidget::confirmSendingFiles(
 		sendMenuDetails());
 	box->setReplyTo(replyTo());
 	_sendFilesBox = box.data();
+	// Temporary: the text left after sending a pasted image.
+	LOG(("MtsLink Paste: files box opened, the field had %1 chars"
+		).arg(text.text.size()));
 	_field->setTextWithTags({});
 	box->setConfirmedCallback(crl::guard(this, [=](
 			std::shared_ptr<Ui::PreparedBundle> bundle,
@@ -8535,6 +8545,9 @@ bool HistoryWidget::confirmSendingFiles(
 			_stash->takeFromBox(std::move(stashed));
 		}));
 	box->setCancelledCallback(crl::guard(this, [=] {
+		// Temporary: the text left after sending a pasted image.
+		LOG(("MtsLink Paste: files box cancelled, %1 chars restored"
+			).arg(text.text.size()));
 		_field->setTextWithTags(text);
 		auto cursor = _field->textCursor();
 		cursor.setPosition(anchor);
@@ -8547,6 +8560,9 @@ bool HistoryWidget::confirmSendingFiles(
 		}
 	}));
 	box->takeTextWithTagsRequests() | rpl::on_next([=](TextWithTags &&text) {
+		// Temporary: the text left after sending a pasted image.
+		LOG(("MtsLink Paste: the caption taken to the field, %1 chars"
+			).arg(text.text.size()));
 		_field->setTextWithTags(std::move(text));
 	}, box->lifetime());
 

@@ -2884,6 +2884,12 @@ void SendFilesBox::send(
 	_confirmed = true;
 	if (_confirmedCallback) {
 		auto caption = fieldText();
+		// Temporary: the text left after sending a pasted image.
+		LOG(("MtsLink Paste: files box send, caption %1 chars, hidden=%2 "
+			"focus=%3"
+			).arg(caption.text.size()
+			).arg(_caption->isHidden() ? 1 : 0
+			).arg(_caption->hasFocus() ? 1 : 0));
 		if (!validateLength(caption.text)) {
 			return;
 		}

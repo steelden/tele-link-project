@@ -647,6 +647,16 @@ void setFileRefreshToken(const QString &token);
 
 void setFileAuthCookies(const QList<QNetworkCookie> &cookies);
 [[nodiscard]] QList<QNetworkCookie> fileAuthCookies();
+
+// The notifications of the mentions of me: on their own background (the
+// color of the theme if not chosen), unless turned off.
+[[nodiscard]] bool mentionNotifyHighlight();
+void setMentionNotifyHighlight(bool enabled);
+[[nodiscard]] std::optional<QColor> mentionNotifyColor();
+void setMentionNotifyColor(std::optional<QColor> color);
+// The background of the notification of the message, if highlighted.
+[[nodiscard]] std::optional<QColor> mentionNotifyBackground(
+	not_null<HistoryItem*> item);
 // The url to download a file (with the cookies of fileAuthCookies()).
 [[nodiscard]] QString exportFileUrl(const QString &fileId);
 

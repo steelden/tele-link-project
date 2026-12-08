@@ -2142,6 +2142,9 @@ bool ChatWidget::confirmSendingFiles(
 	box->setCancelledCallback(_composeControls->restoreTextCallback(
 		insertTextOnCancel));
 	box->takeTextWithTagsRequests() | rpl::on_next([=](TextWithTags &&text) {
+		// Temporary: the text left after sending a pasted image.
+		LOG(("MtsLink Paste: the caption taken to the thread field, %1 chars"
+			).arg(text.text.size()));
 		_composeControls->setText(std::move(text));
 	}, box->lifetime());
 

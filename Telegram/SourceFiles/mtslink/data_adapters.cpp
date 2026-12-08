@@ -6944,6 +6944,48 @@ void handleChatEvent(
 				}
 			}
 		}
+		// A mention of me added by the edit: notified as a new mention.
+		const auto mts = session->account().mtsLinkSession();
+		const auto myUserId = (mts && !mts->userId().isEmpty())
+			? mts->userId()
+			: CachedMyUserId;
+		auto edited = Api::MessageData();
+		edited.text = newText;
+		edited.markdown = newMarkdown;
+		edited.mentions = mentions;
+		const auto mentionsMeNow = mentionsUser(edited, myUserId);
+		if (mentionsMeNow
+			&& existing
+			&& !existing->out()
+			&& !existing->mentionsMe()) {
+			existing->mtsLinkSetMentionsMe();
+			const auto rootId = parentId.isEmpty()
+				? MsgId()
+				: localMsgId(parentId);
+			const auto windowActive = ranges::any_of(
+				session->windows(),
+				[](not_null<Window::SessionController*> window) {
+					return window->widget()->markingAsRead();
+				});
+			const auto shown = rootId
+				? isThreadOpen(chatPeerId, rootId)
+				: ranges::any_of(
+					session->windows(),
+					[&](not_null<Window::SessionController*> window) {
+						const auto peer = window->activeChatCurrent().peer();
+						return peer && (peer->id == chatPeerId);
+					});
+			if (!shown || !windowActive) {
+				auto notification = Data::ItemNotification{
+					.item = existing,
+					.type = Data::ItemNotificationType::Message,
+				};
+				existing->notificationThread()->pushNotification(
+					notification);
+				Core::App().notifications().schedule(notification);
+				RememberNotified(existing, rootId);
+			}
+		}
 	} else if (type == "MessageFileDeletedV2Event") {
 		const auto messageId = value.value("messageId").toString();
 		const auto chatPeerId = chatIdToPeerId(chatId);
@@ -9396,6 +9438,66 @@ void setFileAuthCookies(const QList<QNetworkCookie> &cookies) {
 
 QList<QNetworkCookie> fileAuthCookies() {
 	return FileAuthCookies;
+}
+
+namespace {
+
+constexpr auto kMentionHighlightKey = "mentionNotifyHighlight";
+constexpr auto kMentionColorKey = "mentionNotifyColor";
+
+// The settings, read once.
+[[nodiscard]] bool &MentionHighlight() {
+	static auto result = readLocalSettings().value(
+		QString::fromLatin1(kMentionHighlightKey)).toBool(true);
+	return result;
+}
+
+[[nodiscard]] std::optional<QColor> &MentionColor() {
+	static auto result = [] {
+		const auto value = QColor(readLocalSettings().value(
+			QString::fromLatin1(kMentionColorKey)).toString());
+		return value.isValid()
+			? std::make_optional(value)
+			: std::optional<QColor>();
+	}();
+	return result;
+}
+
+} // namespace
+
+bool mentionNotifyHighlight() {
+	return MentionHighlight();
+}
+
+void setMentionNotifyHighlight(bool enabled) {
+	MentionHighlight() = enabled;
+	auto settings = readLocalSettings();
+	settings.insert(QString::fromLatin1(kMentionHighlightKey), enabled);
+	writeLocalSettings(settings);
+	LOG(("MtsLink Mention: the highlight of the notifications %1"
+		).arg(enabled ? "on" : "off"));
+}
+
+std::optional<QColor> mentionNotifyColor() {
+	return MentionColor();
+}
+
+void setMentionNotifyColor(std::optional<QColor> color) {
+	MentionColor() = color;
+	auto settings = readLocalSettings();
+	settings.insert(
+		QString::fromLatin1(kMentionColorKey),
+		color ? color->name(QColor::HexRgb) : QString());
+	writeLocalSettings(settings);
+	LOG(("MtsLink Mention: the color of the notifications %1"
+		).arg(color ? color->name(QColor::HexRgb) : u"theme"_q));
+}
+
+std::optional<QColor> mentionNotifyBackground(not_null<HistoryItem*> item) {
+	if (!MentionHighlight() || !item->mentionsMe() || item->out()) {
+		return std::nullopt;
+	}
+	return MentionColor().value_or(st::windowBgActive->c);
 }
 
 QString exportFileUrl(const QString &fileId) {

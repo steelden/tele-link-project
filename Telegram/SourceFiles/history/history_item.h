@@ -279,6 +279,8 @@ public:
 	[[nodiscard]] bool showNotification() const;
 	void markClientSideAsRead();
 	[[nodiscard]] bool mentionsMe() const;
+	// MTS Link: a mention of me added by an edit.
+	void mtsLinkSetMentionsMe();
 	[[nodiscard]] bool isUnreadMention() const;
 	[[nodiscard]] bool hasUnreadReaction() const;
 	[[nodiscard]] bool hasUnreadPollVote() const;

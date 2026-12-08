@@ -1869,6 +1869,10 @@ bool HistoryItem::markEmojiInteractionWatched() {
 	return true;
 }
 
+void HistoryItem::mtsLinkSetMentionsMe() {
+	_flags |= MessageFlag::MentionsMe;
+}
+
 bool HistoryItem::mentionsMe() const {
 	if (Has<HistoryServicePinned>()
 		&& !Core::App().settings().notifyAboutPinned()) {

@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_item_preview.h"
 #include "base/platform/base_platform_last_input.h"
 #include "base/call_delayed.h"
+#include "mtslink/data_adapters.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_window.h"
@@ -718,6 +719,11 @@ Notification::Notification(
 	auto position = computePosition(st::notifyMinHeight);
 	updateGeometry(position.x(), position.y(), st::notifyWidth, st::notifyMinHeight);
 
+	// MTS Link: a mention of me is on its own background.
+	if (_item) {
+		_customBg = MtsLink::mentionNotifyBackground(_item);
+	}
+
 	_userpicLoaded = !Ui::PeerUserpicLoading(_userpicView);
 	updateNotifyDisplay();
 
@@ -778,8 +784,18 @@ void Notification::prepareActionsCache() {
 	actionsCacheImg.fill(Qt::transparent);
 	{
 		Painter p(&actionsCacheImg);
-		st::notifyFadeRight.fill(p, style::rtlrect(0, 0, fadeWidth, actionsCacheHeight, actionsCacheWidth));
-		p.fillRect(style::rtlrect(fadeWidth, 0, actionsCacheWidth - fadeWidth, actionsCacheHeight, actionsCacheWidth), st::notificationBg);
+		if (_customBg) {
+			// The fade to the own background (a mention).
+			auto transparent = *_customBg;
+			transparent.setAlpha(0);
+			auto gradient = QLinearGradient(0, 0, fadeWidth, 0);
+			gradient.setColorAt(0., transparent);
+			gradient.setColorAt(1., *_customBg);
+			p.fillRect(style::rtlrect(0, 0, fadeWidth, actionsCacheHeight, actionsCacheWidth), gradient);
+		} else {
+			st::notifyFadeRight.fill(p, style::rtlrect(0, 0, fadeWidth, actionsCacheHeight, actionsCacheWidth));
+		}
+		p.fillRect(style::rtlrect(fadeWidth, 0, actionsCacheWidth - fadeWidth, actionsCacheHeight, actionsCacheWidth), backgroundColor());
 		p.drawPixmapRight(replyRight, _reply->y() - actionsTop, actionsCacheWidth, replyCache);
 	}
 	_buttonsCache = Ui::PixmapFromImage(std::move(actionsCacheImg));
@@ -875,13 +891,29 @@ void Notification::repaintText() {
 	update();
 }
 
+// MTS Link: a mention on its own background is drawn as the active row of
+// the chats list (all the text in its colors), a custom one (a reminder) in
+// black or white.
+[[nodiscard]] bool MentionBackground(
+		const std::optional<QColor> &customBg,
+		const QString &customText) {
+	return customBg && customText.isEmpty();
+}
+
 void Notification::paintTitle(Painter &p) {
-	p.setPen(_customBg ? customForeground() : st::dialogsNameFg->c);
+	const auto mention = MentionBackground(_customBg, _customText);
+	p.setPen(mention
+		? st::dialogsNameFgActive->c
+		: _customBg
+		? customForeground()
+		: st::dialogsNameFg->c);
 	p.setFont(st::semiboldFont);
 	_titleCache.draw(p, {
 		.position = _titleRect.topLeft(),
 		.availableWidth = _titleRect.width(),
-		.palette = &st::dialogsTextPalette,
+		.palette = (mention
+			? &st::dialogsTextPaletteActive
+			: &st::dialogsTextPalette),
 		.spoiler = Ui::Text::DefaultSpoilerCache(),
 		.pausedEmoji = On(PowerSaving::kEmojiChat),
 		.pausedSpoiler = On(PowerSaving::kChatSpoiler),
@@ -890,12 +922,19 @@ void Notification::paintTitle(Painter &p) {
 }
 
 void Notification::paintText(Painter &p) {
-	p.setPen(_customBg ? customForeground() : st::dialogsTextFg->c);
+	const auto mention = MentionBackground(_customBg, _customText);
+	p.setPen(mention
+		? st::dialogsTextFgActive->c
+		: _customBg
+		? customForeground()
+		: st::dialogsTextFg->c);
 	p.setFont(st::dialogsTextFont);
 	_textCache.draw(p, {
 		.position = _textRect.topLeft(),
 		.availableWidth = _textRect.width(),
-		.palette = &st::dialogsTextPalette,
+		.palette = (mention
+			? &st::dialogsTextPaletteActive
+			: &st::dialogsTextPalette),
 		.spoiler = Ui::Text::DefaultSpoilerCache(),
 		.pausedEmoji = On(PowerSaving::kEmojiChat),
 		.pausedSpoiler = On(PowerSaving::kChatSpoiler),
@@ -1057,7 +1096,9 @@ void Notification::updateNotifyDisplay() {
 			}
 		} else {
 			p.setFont(st::dialogsTextFont);
-			p.setPen(st::dialogsTextFgService);
+			p.setPen(MentionBackground(_customBg, _customText)
+				? st::dialogsTextFgServiceActive
+				: st::dialogsTextFgService);
 			p.drawText(
 				st::notifyPhotoPos.x() + st::notifyPhotoSize + st::notifyTextLeft,
 				st::notifyItemTop + st::semiboldFont->height + st::dialogsTextFont->ascent,

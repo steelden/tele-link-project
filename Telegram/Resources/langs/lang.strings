@@ -6883,6 +6883,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_mtslink_bg_imported#one" = "{count} wallpaper imported";
 "lng_mtslink_bg_imported#other" = "{count} wallpapers imported";
 "lng_mtslink_export_thread_comments" = "Comments in threads";
+"lng_mtslink_notify_mention_highlight" = "Highlight mentions of me";
+"lng_mtslink_notify_mention_color" = "Mentions color";
 "lng_call_invitation" = "Group call invitation";
 "lng_call_ongoing" = "Ongoing group call";
 

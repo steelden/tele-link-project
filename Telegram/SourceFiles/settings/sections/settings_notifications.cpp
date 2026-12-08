@@ -58,6 +58,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 #include "styles/style_settings_notifications.h"
+#include "settings/sections/settings_meetings.h"
+#include "mtslink/data_adapters.h"
 #include "styles/style_window.h"
 
 #include <QtGui/QGuiApplication>
@@ -1251,6 +1253,41 @@ void BuildEventNotificationsSection(SectionBuilder &builder) {
 			Core::App().saveSettingsDelayed();
 		}, pinned->lifetime());
 	}
+
+	// MTS Link: the notifications of the mentions of me on their own
+	// background (the color is chosen below the toggle).
+	const auto controller = builder.controller();
+	if (!controller) {
+		return;
+	}
+	builder.add([controller](const WidgetContext &ctx) {
+		const auto container = ctx.container.get();
+		const auto highlight = container->add(
+			object_ptr<Ui::SettingsButton>(
+				container,
+				tr::lng_mtslink_notify_mention_highlight(),
+				st::settingsButtonNoIcon));
+		highlight->toggleOn(rpl::single(MtsLink::mentionNotifyHighlight()));
+		const auto colorWrap = container->add(
+			object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+				container,
+				object_ptr<Ui::VerticalLayout>(container)));
+		AddNotificationColorButton(
+			colorWrap->entity(),
+			controller,
+			tr::lng_mtslink_notify_mention_color(),
+			MtsLink::mentionNotifyColor(),
+			MtsLink::setMentionNotifyColor);
+		colorWrap->toggle(
+			MtsLink::mentionNotifyHighlight(),
+			anim::type::instant);
+		highlight->toggledValue(
+		) | rpl::skip(1) | rpl::on_next([=](bool checked) {
+			MtsLink::setMentionNotifyHighlight(checked);
+			colorWrap->toggle(checked, anim::type::normal);
+		}, highlight->lifetime());
+		return SectionBuilder::WidgetToAdd{};
+	});
 }
 
 void BuildCallNotificationsSection(SectionBuilder &builder) {

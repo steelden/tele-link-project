@@ -142,11 +142,29 @@ void RadioListBox(
 void AddRemindColorButton(
 		not_null<Ui::VerticalLayout*> container,
 		not_null<Window::SessionController*> controller) {
+	AddNotificationColorButton(
+		container,
+		controller,
+		tr::lng_mtslink_meetings_remind_color(),
+		MtsLink::meetingsRemindColor(),
+		MtsLink::setMeetingsRemindColor);
+}
+
+} // namespace
+
+void AddNotificationColorButton(
+		not_null<Ui::VerticalLayout*> container,
+		not_null<Window::SessionController*> controller,
+		rpl::producer<QString> title,
+		std::optional<QColor> initial,
+		Fn<void(std::optional<QColor>)> save) {
 	const auto current = container->lifetime().make_state<
-		rpl::variable<std::optional<QColor>>>(MtsLink::meetingsRemindColor());
+		rpl::variable<std::optional<QColor>>>(initial);
+	const auto titleText = container->lifetime().make_state<
+		rpl::variable<QString>>(std::move(title));
 	const auto set = [=](std::optional<QColor> color) {
 		*current = color;
-		MtsLink::setMeetingsRemindColor(color);
+		save(color);
 	};
 	const auto editCustom = [=] {
 		controller->show(Box([=](not_null<Ui::GenericBox*> box) {
@@ -167,13 +185,13 @@ void AddRemindColorButton(
 			});
 			box->addButton(tr::lng_settings_save(), save);
 			box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
-			box->setTitle(tr::lng_mtslink_meetings_remind_color());
+			box->setTitle(titleText->value());
 			box->setWidth(editor->width());
 		}));
 	};
 	const auto button = AddButtonWithLabel(
 		container,
-		tr::lng_mtslink_meetings_remind_color(),
+		titleText->value(),
 		current->value() | rpl::map(RemindColorName),
 		st::settingsButtonNoIcon);
 	button->addClickHandler([=] {
@@ -186,7 +204,7 @@ void AddRemindColorButton(
 		controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 			RadioListBox(
 				box,
-				tr::lng_mtslink_meetings_remind_color(),
+				titleText->value(),
 				options,
 				RemindColorIndex(current->current()),
 				crl::guard(box, [=](int index) {
@@ -202,6 +220,8 @@ void AddRemindColorButton(
 		}));
 	});
 }
+
+namespace {
 
 void AddRemindSoundButton(
 		not_null<Ui::VerticalLayout*> container,
