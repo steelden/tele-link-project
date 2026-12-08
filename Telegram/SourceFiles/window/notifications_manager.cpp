@@ -370,7 +370,12 @@ System::SkipState System::computeSkipState(
 		notifySettings->request(notifyBy);
 	}
 
-	if (messageType && notifySettings->muteUnknown(thread)) {
+	if (messageType && item->mentionsMe()) {
+		// MTS Link: a mention of me is notified in a muted chat or thread
+		// too (the users have no notify settings to check here), the
+		// notifications toggles of the settings are checked when shown.
+		return withSilent(SkipState::DontSkip);
+	} else if (messageType && notifySettings->muteUnknown(thread)) {
 		return { SkipState::Unknown };
 	} else if (messageType && !notifySettings->isMuted(thread)) {
 		return withSilent(SkipState::DontSkip);

@@ -6820,6 +6820,24 @@ void handleChatEvent(
 					Core::App().notifications().schedule(notification);
 					RememberNotified(newItem, parentMsgId);
 				}
+			} else if (newItem && !isOwn && newItem->mentionsMe()) {
+				// Not subscribed to the thread (not in the list): only a
+				// mention of me is notified.
+				const auto windowActive = ranges::any_of(
+					session->windows(),
+					[](not_null<Window::SessionController*> window) {
+						return window->widget()->markingAsRead();
+					});
+				if (!threadIsOpen || !windowActive) {
+					auto notification = Data::ItemNotification{
+						.item = newItem,
+						.type = Data::ItemNotificationType::Message,
+					};
+					newItem->notificationThread()->pushNotification(
+						notification);
+					Core::App().notifications().schedule(notification);
+					RememberNotified(newItem, parentMsgId);
+				}
 			}
 			// A thread missing from the list is a thread without the
 			// subscription (Chat.GetMyThreadV2 answered thread_not_found),
