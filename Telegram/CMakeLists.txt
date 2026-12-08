@@ -953,6 +953,7 @@ PRIVATE
     editor/video_item_timeline.cpp
     editor/video_item_timeline.h
     export/export_manager.cpp
+    export/export_mtslink_source.h
     export/export_manager.h
     export/view/export_view_content.cpp
     export/view/export_view_content.h
@@ -1556,6 +1557,8 @@ PRIVATE
     mtslink/connection.cpp
     mtslink/connection.h
     mtslink/data_adapters.cpp
+    mtslink/export_source.cpp
+    mtslink/export_source.h
     mtslink/env_config.cpp
     mtslink/env_config.h
     mtslink/data_adapters.h

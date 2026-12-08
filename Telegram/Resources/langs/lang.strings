@@ -6882,6 +6882,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_mtslink_bg_remove_imported_sure" = "Remove all the imported wallpapers?";
 "lng_mtslink_bg_imported#one" = "{count} wallpaper imported";
 "lng_mtslink_bg_imported#other" = "{count} wallpapers imported";
+"lng_mtslink_export_thread_comments" = "Comments in threads";
 "lng_call_invitation" = "Group call invitation";
 "lng_call_ongoing" = "Ongoing group call";
 

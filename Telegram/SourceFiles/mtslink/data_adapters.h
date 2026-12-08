@@ -647,6 +647,8 @@ void setFileRefreshToken(const QString &token);
 
 void setFileAuthCookies(const QList<QNetworkCookie> &cookies);
 [[nodiscard]] QList<QNetworkCookie> fileAuthCookies();
+// The url to download a file (with the cookies of fileAuthCookies()).
+[[nodiscard]] QString exportFileUrl(const QString &fileId);
 
 void requestTokenRefresh();
 void setTokenRefreshCallback(std::function<void()> callback);

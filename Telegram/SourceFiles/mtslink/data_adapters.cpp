@@ -9398,6 +9398,10 @@ QList<QNetworkCookie> fileAuthCookies() {
 	return FileAuthCookies;
 }
 
+QString exportFileUrl(const QString &fileId) {
+	return fileDownloadBase() + fileId + u"/download"_q;
+}
+
 void setTokenRefreshCallback(std::function<void()> callback) {
 	TokenRefreshCallback = std::move(callback);
 }

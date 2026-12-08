@@ -112,11 +112,14 @@ using State = std::variant<
 //
 //};
 
+class MtsLinkSource;
+
 class Controller {
 public:
 	Controller(
 		QPointer<MTP::Instance> mtproto,
-		const MTPInputPeer &peer);
+		const MTPInputPeer &peer,
+		std::shared_ptr<MtsLinkSource> mtsLink = nullptr);
 	Controller(
 		QPointer<MTP::Instance> mtproto,
 		const MTPInputPeer &peer,

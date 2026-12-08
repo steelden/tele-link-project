@@ -442,6 +442,9 @@ struct File {
 
 	QString suggestedPath;
 
+	// MTS Link: the file is loaded by its url (with the session cookies).
+	QString url;
+
 	QString relativePath;
 	SkipReason skipReason = SkipReason::None;
 };
@@ -1430,6 +1433,24 @@ struct MessagesSlice {
 	std::vector<Message> list;
 	std::map<PeerId, Peer> peers;
 };
+
+// MTS Link: a file of a message, loaded by its url.
+struct MtsLinkFileInfo {
+	uint64 id = 0;
+	QString url;
+	QString name;
+	QString mime;
+	int64 size = 0;
+	int width = 0;
+	int height = 0;
+	bool voice = false;
+	int duration = 0;
+};
+Media ParseMtsLinkFile(
+	ParseMediaContext &context,
+	const MtsLinkFileInfo &file,
+	const QString &mediaFolder,
+	TimeId date);
 
 MessagesSlice ParseMessagesSlice(
 	ParseMediaContext &context,

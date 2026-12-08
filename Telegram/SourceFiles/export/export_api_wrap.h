@@ -39,12 +39,14 @@ class Stats;
 } // namespace Output
 
 struct Settings;
+class MtsLinkSource;
 
 class ApiWrap {
 public:
 	ApiWrap(
 		base::weak_qptr<MTP::Instance> weak,
-		Fn<void(FnMut<void()>)> runner);
+		Fn<void(FnMut<void()>)> runner,
+		std::shared_ptr<MtsLinkSource> mtsLink = nullptr);
 
 	rpl::producer<MTP::Error> errors() const;
 	rpl::producer<Output::Result> ioErrors() const;
@@ -329,7 +331,22 @@ private:
 	void error(const QString &text);
 	void ioError(const Output::Result &result);
 
+	// MTS Link: the data by the source, not by MTP.
+	void mtsLinkStart(FnMut<void(StartInfo)> done);
+	void mtsLinkRequestMessages();
+	void mtsLinkNextSlice();
+	void mtsLinkLoadFile(
+		const Data::File &file,
+		const Data::FileOrigin &origin,
+		Fn<bool(FileProgress)> progress,
+		FnMut<void(QString)> done);
+
 	MTP::ConcurrentSender _mtp;
+	Fn<void(FnMut<void()>)> _runner;
+	std::shared_ptr<MtsLinkSource> _mtsLink;
+	std::unique_ptr<Data::DialogInfo> _mtsLinkDialog;
+	std::unique_ptr<Data::MessagesSlice> _mtsLinkAll;
+	int _mtsLinkOffset = 0;
 	std::optional<uint64> _takeoutId;
 	std::optional<UserId> _selfId;
 	Output::Stats *_stats = nullptr;

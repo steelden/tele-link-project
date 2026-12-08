@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "export/export_api_wrap.h"
 
 #include "export/export_settings.h"
+#include "export/export_mtslink_source.h"
 #include "export/data/export_data_types.h"
 #include "export/output/export_output_result.h"
 #include "export/output/export_output_file.h"
@@ -773,9 +774,153 @@ auto ApiWrap::fileRequest(const Data::FileLocation &location, int64 offset) {
 
 ApiWrap::ApiWrap(
 	base::weak_qptr<MTP::Instance> weak,
-	Fn<void(FnMut<void()>)> runner)
-: _mtp(weak, std::move(runner))
+	Fn<void(FnMut<void()>)> runner,
+	std::shared_ptr<MtsLinkSource> mtsLink)
+: _mtp(weak, runner)
+, _runner(runner)
+, _mtsLink(std::move(mtsLink))
 , _fileCache(std::make_unique<LoadedFileCache>(kLocationCacheSize)) {
+}
+
+void ApiWrap::mtsLinkStart(FnMut<void(StartInfo)> done) {
+	auto shared = std::make_shared<FnMut<void(StartInfo)>>(std::move(done));
+	const auto source = _mtsLink;
+	const auto runner = _runner;
+	crl::on_main([=] {
+		source->requestDialog([=](Data::DialogInfo info, UserId selfId) {
+			runner([=]() mutable {
+				LOG(("Export Info: MTS Link chat '%1', self %2."
+					).arg(QString::fromUtf8(info.name)
+					).arg(selfId.bare));
+				_selfId = selfId;
+				info.splits = { 0 };
+				info.messagesCountPerSplit = { 0 };
+				_mtsLinkDialog = std::make_unique<Data::DialogInfo>(
+					std::move(info));
+				(*shared)(StartInfo{ .dialogsCount = 1 });
+			});
+		});
+	});
+}
+
+void ApiWrap::mtsLinkRequestMessages() {
+	Expects(_chatProcess != nullptr);
+
+	const auto source = _mtsLink;
+	const auto runner = _runner;
+	const auto folder = _chatProcess->info.relativePath;
+	const auto threadComments = _settings->mtsLinkThreadComments;
+	crl::on_main([=] {
+		source->requestMessages(folder, threadComments, [=](int loaded) {
+			runner([=] {
+				if (_chatProcess) {
+					_chatProcess->fileProgress(DownloadProgress{
+						.itemIndex = loaded,
+					});
+				}
+			});
+		}, [=](Data::MessagesSlice all, bool ok) {
+			const auto shared = std::make_shared<Data::MessagesSlice>(
+				std::move(all));
+			runner([=] {
+				auto &all = *shared;
+				if (!_chatProcess) {
+					return;
+				} else if (!ok) {
+					error(u"Could not load the messages of the chat."_q);
+					return;
+				}
+				LOG(("Export Info: MTS Link %1 messages loaded."
+					).arg(all.list.size()));
+				_mtsLinkAll = std::make_unique<Data::MessagesSlice>(
+					std::move(all));
+				_mtsLinkOffset = 0;
+				_chatProcess->info.messagesCountPerSplit[0]
+					= int(_mtsLinkAll->list.size());
+				if (_chatProcess->start(_chatProcess->info)) {
+					mtsLinkNextSlice();
+				}
+			});
+		});
+	});
+}
+
+void ApiWrap::mtsLinkNextSlice() {
+	Expects(_chatProcess != nullptr);
+
+	auto &all = *_mtsLinkAll;
+	const auto from = _mtsLinkOffset;
+	const auto till = std::min(
+		from + kMessagesSliceLimit,
+		int(all.list.size()));
+	auto slice = Data::MessagesSlice();
+	slice.peers = all.peers;
+	for (auto i = from; i != till; ++i) {
+		slice.list.push_back(std::move(all.list[i]));
+	}
+	_mtsLinkOffset = till;
+	if (till >= int(all.list.size())) {
+		_chatProcess->lastSlice = true;
+	}
+	startMessagesSlice(std::move(slice));
+}
+
+void ApiWrap::mtsLinkLoadFile(
+		const Data::File &file,
+		const Data::FileOrigin &origin,
+		Fn<bool(FileProgress)> progress,
+		FnMut<void(QString)> done) {
+	Expects(_fileProcess == nullptr);
+
+	_fileProcess = prepareFileProcess(file, origin);
+	_fileProcess->progress = std::move(progress);
+	_fileProcess->done = std::move(done);
+	if (_fileProcess->progress) {
+		if (!_fileProcess->progress({ 0, _fileProcess->size })) {
+			return;
+		}
+	}
+	const auto randomId = _fileProcess->randomId;
+	const auto source = _mtsLink;
+	const auto runner = _runner;
+	const auto url = file.url;
+	const auto current = [=] {
+		return (_fileProcess && _fileProcess->randomId == randomId)
+			? _fileProcess.get()
+			: nullptr;
+	};
+	crl::on_main([=] {
+		source->download(url, [=](QByteArray part, int64 total) {
+			runner([=] {
+				const auto process = current();
+				if (!process) {
+					return;
+				}
+				if (const auto result = process->file.writeBlock(part)) {
+					process->offset += part.size();
+					if (total > 0) {
+						process->size = total;
+					}
+					if (process->progress) {
+						process->progress({ process->offset, process->size });
+					}
+				} else {
+					ioError(result);
+				}
+			});
+		}, [=](bool ok) {
+			runner([=] {
+				if (!current()) {
+					return;
+				}
+				const auto process = base::take(_fileProcess);
+				if (!ok) {
+					LOG(("Export Error: MTS Link file not loaded."));
+				}
+				process->done(ok ? process->relativePath : QString());
+			});
+		});
+	});
 }
 
 rpl::producer<MTP::Error> ApiWrap::errors() const {
@@ -816,6 +961,10 @@ void ApiWrap::startExport(
 		if (!_settings->onlySinglePeer()) {
 			_startProcess->steps.push_back(Step::LeftChannelsCount);
 		}
+	}
+	if (_mtsLink) {
+		mtsLinkStart(std::move(base::take(_startProcess)->done));
+		return;
 	}
 	startMainSession([=] {
 		sendNextStartRequest();
@@ -1047,6 +1196,16 @@ void ApiWrap::requestDialogsList(
 	_dialogsProcess->progress = std::move(progress);
 	_dialogsProcess->done = std::move(done);
 
+	if (_mtsLink) {
+		if (_mtsLinkDialog) {
+			_dialogsProcess->info.chats.push_back(*_mtsLinkDialog);
+		}
+		_dialogsProcess->processedCount = 1;
+		if (_dialogsProcess->progress(1)) {
+			finishDialogsList();
+		}
+		return;
+	}
 	requestDialogsSlice();
 }
 
@@ -1793,6 +1952,10 @@ void ApiWrap::requestMessages(
 	_chatProcess->handleSlice = std::move(slice);
 	_chatProcess->done = std::move(done);
 
+	if (_mtsLink) {
+		mtsLinkRequestMessages();
+		return;
+	}
 	requestMessagesCount(0);
 }
 
@@ -1872,6 +2035,10 @@ void ApiWrap::messagesCountLoaded(int localSplitIndex, int count) {
 }
 
 void ApiWrap::finishExport(FnMut<void()> done) {
+	if (_mtsLink) {
+		done();
+		return;
+	}
 	const auto guard = gsl::finally([&] { _takeoutId = std::nullopt; });
 
 	mainRequest(MTPaccount_FinishTakeoutSession(
@@ -1884,6 +2051,11 @@ void ApiWrap::skipFile(uint64 randomId) {
 		return;
 	}
 	LOG(("Export Info: File skipped."));
+	if (_mtsLink) {
+		crl::on_main([source = _mtsLink] { source->cancelDownload(); });
+		base::take(_fileProcess)->done(QString());
+		return;
+	}
 	Assert(!_fileProcess->requests.empty());
 	Assert(_fileProcess->requestId != 0);
 	_mtp.request(base::take(_fileProcess->requestId)).cancel();
@@ -2205,6 +2377,10 @@ void ApiWrap::appendChatsSlice(
 void ApiWrap::requestMessagesSlice() {
 	Expects(_chatProcess != nullptr);
 
+	if (_mtsLink) {
+		mtsLinkNextSlice();
+		return;
+	}
 	const auto count = _chatProcess->info.messagesCountPerSplit[
 		_chatProcess->localSplitIndex];
 	if (!count) {
@@ -3269,7 +3445,9 @@ bool ApiWrap::processFileLoad(
 	} else if (Data::SkipMessageByDate(*policy.message, *_settings)) {
 		file.skipReason = SkipReason::DateLimits;
 		return true;
-	} else if (!file.location && file.content.isEmpty()) {
+	} else if (!file.location
+		&& file.content.isEmpty()
+		&& (file.url.isEmpty() || !_mtsLink)) {
 		file.skipReason = SkipReason::Unavailable;
 		return true;
 	} else if ((_settings->media.types & policy.type) != policy.type) {
@@ -3361,6 +3539,10 @@ void ApiWrap::loadFile(
 		const Data::FileOrigin &origin,
 		Fn<bool(FileProgress)> progress,
 		FnMut<void(QString)> done) {
+	if (_mtsLink && !file.url.isEmpty()) {
+		mtsLinkLoadFile(file, origin, std::move(progress), std::move(done));
+		return;
+	}
 	Expects(_fileProcess == nullptr);
 	Expects(file.location.dcId != 0
 		|| file.location.data.type() == mtpc_inputTakeoutFileLocation);
@@ -3806,6 +3988,10 @@ void ApiWrap::ioError(const Output::Result &result) {
 	_ioErrors.fire_copy(result);
 }
 
-ApiWrap::~ApiWrap() = default;
+ApiWrap::~ApiWrap() {
+	if (_mtsLink && _fileProcess) {
+		crl::on_main([source = _mtsLink] { source->cancelDownload(); });
+	}
+}
 
 } // namespace Export

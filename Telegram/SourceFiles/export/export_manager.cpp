@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "export/export_controller.h"
 #include "export/view/export_view_panel_controller.h"
+#include "mtslink/export_source.h"
 #include "data/data_peer.h"
 #include "main/main_session.h"
 #include "main/main_account.h"
@@ -22,7 +23,16 @@ Manager::Manager() = default;
 Manager::~Manager() = default;
 
 void Manager::start(not_null<PeerData*> peer) {
-	start(&peer->session(), peer->input());
+	if (_panel) {
+		_panel->activatePanel();
+		return;
+	}
+	// MTS Link: the messages and the files of the chat by its API.
+	_controller = std::make_unique<Controller>(
+		&peer->session().mtp(),
+		peer->input(),
+		MtsLink::MakeExportSource(peer));
+	setupPanel(&peer->session());
 }
 
 void Manager::startTopic(

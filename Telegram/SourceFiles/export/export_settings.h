@@ -94,6 +94,9 @@ struct Settings {
 
 	TimeId availableAt = 0;
 
+	// MTS Link: the comments of the threads, after their messages.
+	bool mtsLinkThreadComments = false;
+
 	bool onlySinglePeer() const {
 		return singlePeer.type() != mtpc_inputPeerEmpty;
 	}

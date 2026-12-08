@@ -717,13 +717,17 @@ void Messages::loadBefore(
 		const MessageId &fromId,
 		int limit,
 		OlderSliceDone done) {
+	auto param = QJsonObject{
+		{ "chatId", chatId },
+		{ "limit", limit },
+	};
+	// No message: the newest ones.
+	if (!fromId.isEmpty()) {
+		param["from"] = fromId;
+		param["direction"] = u"Before"_q;
+	}
 	requestMessages(
-		QJsonObject{
-			{ "chatId", chatId },
-			{ "from", fromId },
-			{ "direction", u"Before"_q },
-			{ "limit", limit },
-		},
+		param,
 		[=](const QJsonObject &result) {
 			const auto value = result.value("value").toObject();
 			const auto list = value.value("messages").toArray();

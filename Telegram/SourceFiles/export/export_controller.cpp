@@ -36,7 +36,8 @@ public:
 	ControllerObject(
 		crl::weak_on_queue<ControllerObject> weak,
 		QPointer<MTP::Instance> mtproto,
-		const MTPInputPeer &peer);
+		const MTPInputPeer &peer,
+		std::shared_ptr<MtsLinkSource> mtsLink);
 	ControllerObject(
 		crl::weak_on_queue<ControllerObject> weak,
 		QPointer<MTP::Instance> mtproto,
@@ -159,8 +160,9 @@ private:
 ControllerObject::ControllerObject(
 	crl::weak_on_queue<ControllerObject> weak,
 	QPointer<MTP::Instance> mtproto,
-	const MTPInputPeer &peer)
-: _api(mtproto, weak.runner())
+	const MTPInputPeer &peer,
+	std::shared_ptr<MtsLinkSource> mtsLink)
+: _api(mtproto, weak.runner(), std::move(mtsLink))
 , _state(PasswordCheckState{}) {
 	_api.errors(
 	) | rpl::on_next([=](const MTP::Error &error) {
@@ -835,8 +837,9 @@ void ControllerObject::setFinishedState() {
 
 Controller::Controller(
 	QPointer<MTP::Instance> mtproto,
-	const MTPInputPeer &peer)
-: _wrapped(std::move(mtproto), peer) {
+	const MTPInputPeer &peer,
+	std::shared_ptr<MtsLinkSource> mtsLink)
+: _wrapped(std::move(mtproto), peer, std::move(mtsLink)) {
 }
 
 Controller::Controller(

@@ -3440,6 +3440,52 @@ bool AddMigrateFromSlice(
 	return true;
 }
 
+Media ParseMtsLinkFile(
+		ParseMediaContext &context,
+		const MtsLinkFileInfo &file,
+		const QString &mediaFolder,
+		TimeId date) {
+	auto result = Media();
+	const auto mime = file.mime.toLower();
+	const auto image = mime.startsWith(u"image/"_q)
+		&& (mime != u"image/gif"_q)
+		&& (file.width > 0)
+		&& (file.height > 0);
+	if (image) {
+		auto photo = Photo();
+		photo.id = file.id;
+		photo.date = date;
+		photo.image.width = file.width;
+		photo.image.height = file.height;
+		photo.image.file.url = file.url;
+		photo.image.file.size = file.size;
+		photo.image.file.suggestedPath = mediaFolder
+			+ "photos/"
+			+ PreparePhotoFileName(++context.photos, date);
+		result.content = std::move(photo);
+		return result;
+	}
+	auto document = Document();
+	document.id = file.id;
+	document.date = date;
+	document.name = file.name.toUtf8();
+	document.mime = file.mime.toUtf8();
+	document.width = file.width;
+	document.height = file.height;
+	document.duration = file.duration;
+	document.isVoiceMessage = file.voice;
+	document.isVideoFile = !file.voice && mime.startsWith(u"video/"_q);
+	document.isAudioFile = !file.voice && mime.startsWith(u"audio/"_q);
+	document.file.url = file.url;
+	document.file.size = file.size;
+	document.file.suggestedPath = mediaFolder
+		+ DocumentFolder(document) + '/'
+		+ base::FileNameFromUserString(
+			ComputeDocumentName(context, document, date));
+	result.content = std::move(document);
+	return result;
+}
+
 void FinalizeDialogsInfo(DialogsInfo &info, const Settings &settings) {
 	auto &chats = info.chats;
 	auto &left = info.left;

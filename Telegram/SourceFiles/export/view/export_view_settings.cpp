@@ -168,6 +168,21 @@ void SettingsWidget::setupContent() {
 void SettingsWidget::setupOptions(not_null<Ui::VerticalLayout*> container) {
 	if (!_singlePeerId) {
 		setupFullExportOptions(container);
+	} else {
+		// MTS Link: the comments of the threads of the chat.
+		const auto comments = container->add(
+			object_ptr<Ui::Checkbox>(
+				container,
+				tr::lng_mtslink_export_thread_comments(tr::now),
+				readData().mtsLinkThreadComments,
+				st::defaultBoxCheckbox),
+			st::exportSettingPadding);
+		comments->checkedChanges(
+		) | rpl::on_next([=](bool checked) {
+			changeData([&](Settings &data) {
+				data.mtsLinkThreadComments = checked;
+			});
+		}, comments->lifetime());
 	}
 	setupMediaOptions(container);
 	if (!_singlePeerId) {
@@ -945,8 +960,13 @@ void SettingsWidget::refreshButtons(
 	}, cancel->lifetime());
 }
 
+// MTS Link: the folder chosen the last time, till TeleLink is closed (the
+// choice starts there, a new export is to the default folder).
+QString LastChosenExportFolder;
+
 void SettingsWidget::chooseFolder() {
 	const auto callback = [=](QString &&result) {
+		LastChosenExportFolder = result;
 		changeData([&](Settings &data) {
 			data.path = std::move(result);
 			data.forceSubPath = IsDefaultPath(_session, data.path);
@@ -955,7 +975,9 @@ void SettingsWidget::chooseFolder() {
 	FileDialog::GetFolder(
 		this,
 		tr::lng_export_folder(tr::now),
-		readData().path,
+		(LastChosenExportFolder.isEmpty()
+			? readData().path
+			: LastChosenExportFolder),
 		callback);
 }
 
