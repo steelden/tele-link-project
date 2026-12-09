@@ -2893,6 +2893,15 @@ void History::addUnreadBar() {
 	}
 }
 
+void History::mtsLinkMoveUnreadBar(not_null<HistoryView::Element*> view) {
+	if (_unreadBarView == view) {
+		return;
+	}
+	destroyUnreadBar();
+	_unreadBarView = view;
+	_unreadBarView->createUnreadBar(tr::lng_unread_bar_some());
+}
+
 void History::destroyUnreadBar() {
 	if (const auto view = base::take(_unreadBarView)) {
 		view->destroyUnreadBar();

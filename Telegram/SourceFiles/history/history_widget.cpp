@@ -3365,7 +3365,11 @@ void HistoryWidget::showHistory(
 							mts->messages()->loadAround(
 								chatId, parentUuid, 50);
 						}
-					} else if (const auto barTop = unreadBarTop()) {
+					} else if (const auto barTop = (_history->unreadCount() > 0)
+							? unreadBarTop()
+							: std::nullopt) {
+						// The unread bar stays when all is read (till the
+						// chat is opened again): not a jump back to it.
 						const auto top = _scroll->scrollTop();
 						if (*barTop < top
 							|| *barTop >= top + _scroll->height()) {
@@ -3755,7 +3759,16 @@ void HistoryWidget::showHistory(
 		setupGroupCallBar();
 		setupRequestsBar();
 		checkMessagesTTL();
-		if (MtsLink::hasChatId(_history->peer->id)) {
+		if (_history->scrollTopItem && _history->unreadCount() > 0) {
+			// MTS Link: the return to the saved position puts the bar
+			// above the rest unread ones.
+			const auto bar = _history->unreadBar();
+			if (!bar || !bar->data()->unread(_history)) {
+				_history->destroyUnreadBar();
+				_history->calculateFirstUnreadMessage();
+				_history->addUnreadBar();
+			}
+		} else if (MtsLink::hasChatId(_history->peer->id)) {
 			_history->destroyUnreadBar();
 			_history->clearFirstUnreadMessage();
 		}
@@ -4826,13 +4839,20 @@ void HistoryWidget::mtsLinkClearUnreadBar() {
 void HistoryWidget::destroyUnreadBarOnClose() {
 	if (!_history || !_historyInited) {
 		return;
-	} else if (_scroll->scrollTop() >= _scroll->scrollTopMax()) {
+	}
+	if (_scroll->scrollTop() >= _scroll->scrollTopMax()) {
 		destroyUnreadBar();
 		return;
 	}
 	const auto top = unreadBarTop();
 	if (top && *top < _scroll->scrollTop()) {
 		destroyUnreadBar();
+		if (_history->unreadCount() > 0) {
+			// MTS Link: the read part scrolled away, the bar is moved
+			// above the rest unread ones for the return to this chat.
+			_history->calculateFirstUnreadMessage();
+			createUnreadBarAndResize();
+		}
 		return;
 	}
 }
@@ -4873,10 +4893,19 @@ void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 		if (!item->out()) {
 			const auto history = _history;
 			crl::on_main(this, [=] {
-				if (_history != history
-					|| _history->unreadBar()
-					|| markingMessagesRead()) {
+				if (_history != history || markingMessagesRead()) {
 					return;
+				}
+				if (const auto bar = _history->unreadBar()) {
+					// The bar stays when all is read: moved to the new
+					// unread message, kept above the unread ones.
+					if (bar->data()->unread(_history)) {
+						return;
+					}
+					destroyUnreadBar();
+				}
+				if (!_history->firstUnreadMessage()) {
+					_history->calculateFirstUnreadMessage();
 				}
 				const auto atBottom = (_scroll->scrollTop()
 					>= _scroll->scrollTopMax());
@@ -4889,7 +4918,20 @@ void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 		return;
 	}
 	if (item->showNotification()) {
-		destroyUnreadBar();
+		const auto view = item->mainView();
+		if (view && !item->out() && _history->unreadBar()) {
+			// MTS Link: the unread bar stays till a new message, then it
+			// moves above the new one.
+			const auto was = base::take(_historyInited);
+			_history->mtsLinkMoveUnreadBar(view);
+			if (hasPendingResizedItems()) {
+				updateListSize();
+			}
+			_historyInited = was;
+			synteticScrollToY(_scroll->scrollTopMax());
+		} else {
+			destroyUnreadBar();
+		}
 		if (markingMessagesRead()) {
 			if (_list && item->hasUnwatchedEffect()) {
 				_list->startEffectOnRead(item);

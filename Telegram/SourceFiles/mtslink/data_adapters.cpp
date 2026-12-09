@@ -2114,6 +2114,9 @@ QHash<FullMsgId, int> CallServerChildren;
 // The record message: a card opening the record, not a text.
 const auto kCallRecordStatus = u"Record"_q;
 
+// The counters of the replies are the counts, shifted by 1: the read till id
+// is at least 1 in Telegram (setCommentsInboxReadTill), "1" is "nothing is
+// read" here (it was "one read" and the first reply was shown read).
 void updateCallReplies(not_null<HistoryItem*> item) {
 	const auto id = item->fullId();
 	const auto server = CallServerChildren.value(id);
@@ -2130,8 +2133,8 @@ void updateCallReplies(not_null<HistoryItem*> item) {
 	auto repliesData = HistoryMessageRepliesData();
 	repliesData.isNull = false;
 	repliesData.repliesCount = total;
-	repliesData.maxId = MsgId(total);
-	repliesData.readMaxId = MsgId(std::max(total - unread, 1));
+	repliesData.maxId = MsgId(total + 1);
+	repliesData.readMaxId = MsgId(std::max(total - unread, 0) + 1);
 	item->setReplies(std::move(repliesData));
 	item->history()->owner().requestItemViewRefresh(item);
 }
@@ -5506,9 +5509,9 @@ void applyThreadChildrenCount(
 	auto repliesData = HistoryMessageRepliesData();
 	repliesData.isNull = false;
 	repliesData.repliesCount = src.threadChildrenCount;
-	repliesData.maxId = MsgId(src.threadChildrenCount);
+	repliesData.maxId = MsgId(src.threadChildrenCount + 1);
 	repliesData.readMaxId = MsgId(
-		std::max(src.threadChildrenCount - unread, 1));
+		std::max(src.threadChildrenCount - unread, 0) + 1);
 	item->setReplies(std::move(repliesData));
 }
 
@@ -6156,8 +6159,8 @@ bool addOlderMessages(
 			auto repliesData = HistoryMessageRepliesData();
 			repliesData.isNull = false;
 			repliesData.repliesCount = src.threadChildrenCount;
-			repliesData.maxId = MsgId(src.threadChildrenCount);
-			repliesData.readMaxId = MsgId(src.threadChildrenCount);
+			repliesData.maxId = MsgId(src.threadChildrenCount + 1);
+			repliesData.readMaxId = MsgId(src.threadChildrenCount + 1);
 			item->setReplies(std::move(repliesData));
 		}
 		if (item && src.updatedAt > 0 && src.updatedAt != src.createdAt) {
@@ -7073,9 +7076,9 @@ void handleChatEvent(
 					auto repliesData = HistoryMessageRepliesData();
 					repliesData.isNull = false;
 					repliesData.repliesCount = replies;
-					repliesData.maxId = MsgId(replies);
+					repliesData.maxId = MsgId(replies + 1);
 					repliesData.readMaxId = MsgId(
-						std::max(replies - count, 1));
+						std::max(replies - count, 0) + 1);
 					root->setReplies(std::move(repliesData));
 					session->data().requestItemViewRefresh(root);
 				}
@@ -7097,7 +7100,8 @@ void handleChatEvent(
 		// client comes here only (the thread counters have "parentId").
 		history->setUnreadCount(count);
 		if (wasReadRequest && count == 0) {
-			history->destroyUnreadBar();
+			// The own read (the chat opened): the unread bar stays till the
+			// chat is opened again.
 			history->clearFirstUnreadMessage();
 		}
 		if (const auto last = history->lastMessage()) {
@@ -7190,7 +7194,7 @@ void handleChatEvent(
 			auto repliesData = HistoryMessageRepliesData();
 			repliesData.isNull = false;
 			repliesData.repliesCount = childrenCount;
-			repliesData.maxId = MsgId(childrenCount);
+			repliesData.maxId = MsgId(childrenCount + 1);
 			item->setReplies(std::move(repliesData));
 			if (CallMetaByItem.contains(item->fullId())) {
 				// The local materials are in the thread as well.

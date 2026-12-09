@@ -2248,17 +2248,9 @@ not_null<HistoryItem*> HistoryInner::lookupItemByPoint(
 }
 
 void HistoryInner::mousePressEvent(QMouseEvent *e) {
-	// Temporary: the viewer is not closed by a click.
-	LOG(("MtsLink Viewer: history press %1,%2"
-		).arg(e->globalPos().x()
-		).arg(e->globalPos().y()));
 	if (_menu) {
 		e->accept();
 		return; // ignore mouse press, that was hiding context menu
-	}
-	if (MtsLink::hasChatId(_history->peer->id)) {
-		// The unread bar stays till another chat is opened or a click.
-		_widget->mtsLinkClearUnreadBar();
 	}
 	if (_overlayHost) {
 		_overlayHost->handleClickOutside(e->pos());
@@ -2733,10 +2725,6 @@ void HistoryInner::mouseActionFinish(
 }
 
 void HistoryInner::mouseReleaseEvent(QMouseEvent *e) {
-	// Temporary: the viewer is not closed by a click.
-	LOG(("MtsLink Viewer: history release %1,%2"
-		).arg(e->globalPos().x()
-		).arg(e->globalPos().y()));
 	if (_middleClickAutoscroll.finishHold(e->button())) {
 		e->accept();
 		return;

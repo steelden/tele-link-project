@@ -267,6 +267,8 @@ public:
 	[[nodiscard]] bool fakeUnreadWhileOpened() const;
 	void setMuted(bool muted) override;
 	void addUnreadBar();
+	// MTS Link: the unread bar moved above the new message.
+	void mtsLinkMoveUnreadBar(not_null<HistoryView::Element*> view);
 	void destroyUnreadBar();
 	[[nodiscard]] Element *unreadBar() const;
 	void calculateFirstUnreadMessage();
