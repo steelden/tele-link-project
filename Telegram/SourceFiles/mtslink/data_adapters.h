@@ -809,6 +809,15 @@ void setThreadLastChildId(
 	MsgId rootId,
 	const QString &messageId);
 [[nodiscard]] QString threadLastChildId(PeerId parentPeerId, MsgId rootId);
+// Reads a thread (its row in the "Threads" folder) till its newest reply,
+// as reading it in the opened thread does ("Mark all as read").
+void readThreadTillEnd(
+	not_null<Main::Session*> session,
+	PeerId threadPeerId);
+// Reads all the threads of a chat, subscribed or not ("Mark as read").
+void readChatThreads(
+	not_null<Main::Session*> session,
+	PeerId chatPeerId);
 // The server rejects emoji in channel and group chat names.
 [[nodiscard]] bool containsEmoji(const QString &text);
 // Public channels can be found and joined by everyone in the organization.

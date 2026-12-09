@@ -11370,6 +11370,105 @@ QString threadLastChildId(PeerId parentPeerId, MsgId rootId) {
 
 namespace {
 
+// Reads a thread on the server by its newest reply (as the opened thread
+// does) and clears its unread marks: the root counter, the thread row.
+void ReadThreadRoot(
+		not_null<Main::Session*> session,
+		PeerId parentPeerId,
+		MsgId rootId,
+		QString parentId) {
+	const auto mts = session->account().mtsLinkSession();
+	const auto chatId = peerIdToChatId(parentPeerId);
+	if (parentId.isEmpty()) {
+		parentId = msgIdToMtsLinkId(parentPeerId, rootId);
+	}
+	const auto loaded = (mts && !parentId.isEmpty())
+		? mts->messages()->newestThreadRawId(parentId)
+		: QString();
+	const auto known = threadLastChildId(parentPeerId, rootId);
+	const auto lastChild = (known.isEmpty()
+		|| (!loaded.isEmpty() && isNewerMessageId(loaded, known)))
+		? loaded
+		: known;
+	if (mts && !chatId.isEmpty() && !lastChild.isEmpty()) {
+		markReadRequestSent(chatId);
+		mts->sending()->readMessage(chatId, lastChild);
+	}
+	if (const auto root = session->data().message(parentPeerId, rootId)) {
+		if (const auto views = root->Get<HistoryMessageViews>()) {
+			if (views->commentsMaxId > views->commentsInboxReadTillId) {
+				root->setCommentsInboxReadTill(views->commentsMaxId);
+				session->data().requestItemViewRefresh(root);
+			}
+		}
+	}
+	PendingThreadUnread.remove(qMakePair(parentPeerId, rootId));
+	resetThreadEntryUnread(session, parentPeerId, rootId);
+}
+
+} // namespace
+
+void readThreadTillEnd(
+		not_null<Main::Session*> session,
+		PeerId threadPeerId) {
+	const auto [parentPeerId, rootId] = threadParentInfo(threadPeerId);
+	if (!parentPeerId || !rootId) {
+		return;
+	}
+	ReadThreadRoot(session, parentPeerId, rootId, QString());
+	refreshThreadsMark(session, parentPeerId);
+}
+
+void readChatThreads(
+		not_null<Main::Session*> session,
+		PeerId chatPeerId) {
+	auto roots = std::vector<std::pair<MsgId, QString>>();
+	const auto add = [&](MsgId rootId, const QString &parentId) {
+		if (!ranges::contains(roots, rootId, &std::pair<MsgId, QString>::first)) {
+			roots.emplace_back(rootId, parentId);
+		}
+	};
+	// The loaded root messages with unread comments.
+	if (const auto history = session->data().historyLoaded(chatPeerId)) {
+		for (const auto &block : history->blocks) {
+			for (const auto &view : block->messages) {
+				const auto item = view->data();
+				const auto views = item->Get<HistoryMessageViews>();
+				if (views
+					&& views->commentsMaxId > views->commentsInboxReadTillId) {
+					add(item->id, QString());
+				}
+			}
+		}
+	}
+	// The unread comments of the roots not loaded.
+	for (auto i = PendingThreadUnread.cbegin()
+		; i != PendingThreadUnread.cend()
+		; ++i) {
+		if (i.key().first == chatPeerId && i.value().count > 0) {
+			add(i.key().second, i.value().parentUuid);
+		}
+	}
+	// The thread rows (the "Threads" folder) with unread comments.
+	for (auto i = ThreadPeerInfoMap.cbegin()
+		; i != ThreadPeerInfoMap.cend()
+		; ++i) {
+		if (i.value().first != chatPeerId) {
+			continue;
+		}
+		const auto thread = session->data().historyLoaded(i.key());
+		if (thread && thread->unreadCount() > 0) {
+			add(i.value().second, QString());
+		}
+	}
+	for (const auto &[rootId, parentId] : roots) {
+		ReadThreadRoot(session, chatPeerId, rootId, parentId);
+	}
+	refreshThreadsMark(session, chatPeerId);
+}
+
+namespace {
+
 [[nodiscard]] Storage::Cache::Key threadLastCommentCacheKey(
 		const QString &chatId,
 		const QString &parentId) {

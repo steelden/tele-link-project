@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "mtslink/data_adapters.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/vertical_list.h"
@@ -97,12 +98,18 @@ void MarkAsReadThread(
 	if (!IsUnreadThread(thread)
 		|| ((muted == MarkAsReadMuted::Skip) && SkipMutedThread(thread))) {
 		return;
+	} else if (const auto history = thread->asHistory()
+		; history && MtsLink::isThreadPeer(history->peer->id)) {
+		// MTS Link: a thread row is read on the server by its newest reply.
+		MtsLink::readThreadTillEnd(&history->session(), history->peer->id);
 	} else if (const auto forum = thread->asForum()) {
 		forum->enumerateTopics([=](not_null<Data::ForumTopic*> topic) {
 			MarkAsReadThread(topic, muted);
 		});
 	} else if (const auto history = thread->asHistory()) {
 		readHistory(history);
+		// MTS Link: all the chat threads are read with the chat.
+		MtsLink::readChatThreads(&history->session(), history->peer->id);
 		if (const auto migrated = history->migrateSibling()) {
 			readHistory(migrated);
 		}
