@@ -332,6 +332,7 @@ private:
 	void unreadCountUpdated();
 	void updateInnerVisibleArea();
 	void updateControlsGeometry();
+	void updateControlsGeometryNow();
 	void updateAdaptiveLayout();
 	void saveHistoryScrollState(const ListMemento &state);
 	void saveState(not_null<ChatMemento*> memento);
@@ -620,6 +621,11 @@ private:
 
 	int _lastScrollTop = 0;
 	int _scrollTopDelta = 0;
+	// A relayout requested inside the relayout (the top controls resized
+	// by it) is done after it, with its scroll delta.
+	int _relayoutPendingDelta = 0;
+	bool _relayoutRunning = false;
+	bool _relayoutPending = false;
 	int _composeControlsTop = 0;
 	crl::time _lastUserScrolled = 0;
 

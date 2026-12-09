@@ -4502,6 +4502,27 @@ void ChatWidget::recountChatWidth() {
 }
 
 void ChatWidget::updateControlsGeometry() {
+	if (_relayoutRunning) {
+		// The top controls resized while laid out (the thread message
+		// expanded): the outer relayout would use the old height.
+		if (!_scroll->isHidden() && _scroll->scrollTop()) {
+			_relayoutPendingDelta += takeTopDelta() + _scrollTopDelta;
+		}
+		_relayoutPending = true;
+		return;
+	}
+	_relayoutRunning = true;
+	updateControlsGeometryNow();
+	while (base::take(_relayoutPending)) {
+		const auto delta = base::take(_relayoutPendingDelta);
+		_scrollTopDelta += delta;
+		updateControlsGeometryNow();
+		_scrollTopDelta -= delta;
+	}
+	_relayoutRunning = false;
+}
+
+void ChatWidget::updateControlsGeometryNow() {
 	const auto contentWidth = width();
 
 	const auto wasAtBottom = !_scroll->isHidden()
@@ -4598,6 +4619,7 @@ void ChatWidget::updateControlsGeometry() {
 		_supportAutocomplete->setBoundings(_scroll->geometry());
 	}
 	_composeControlsTop = composeTop;
+
 
 	if (!animatingShow()) {
 		updateSubsectionTabsGeometry();
