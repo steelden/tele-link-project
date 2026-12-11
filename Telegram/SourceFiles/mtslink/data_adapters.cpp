@@ -9805,6 +9805,13 @@ MtsLinkMessageContent convertMentionsForSending(
 		// The markdown of the plain text: escaped.
 		MtsLinkMessageContent plain;
 		plain.text = EscapeMarkdownText(text);
+		// The blocks are shown as is by the other clients: not escaped.
+		if (!text.isEmpty()) {
+			plain.blocks.append(QJsonObject{
+				{ u"type"_q, u"TextElement"_q },
+				{ u"value"_q, QJsonObject{ { u"text"_q, text } } },
+			});
+		}
 		return plain;
 	}
 
@@ -10104,7 +10111,8 @@ MtsLinkMessageContent convertMentionsForSending(
 				closing = r.marker + closing;
 			}
 		}
-		const auto segText = opening + plain(from, to - from) + closing;
+		// The blocks are shown as is by the other clients: not escaped.
+		const auto segText = opening + text.mid(from, to - from) + closing;
 		if (segText.isEmpty()) continue;
 
 		// The "> " of a quoted line apart, not styled ("**> text**" is not
