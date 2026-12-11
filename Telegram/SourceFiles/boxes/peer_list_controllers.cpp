@@ -1042,7 +1042,10 @@ QString ChooseRecipientBoxController::savedMessagesChatStatus() const {
 auto ChooseRecipientBoxController::createRow(
 		not_null<History*> history) -> std::unique_ptr<Row> {
 	const auto peer = history->peer;
-	const auto skip = _filter
+	// No Telegram "Saved Messages": MTS Link has its own favorites chat.
+	const auto skip = peer->isSelf()
+		? true
+		: _filter
 		? !_filter(history)
 		: ((peer->isBroadcast() && !Data::CanSendAnything(peer))
 			|| peer->isRepliesChat()

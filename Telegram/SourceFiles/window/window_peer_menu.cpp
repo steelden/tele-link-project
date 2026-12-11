@@ -3734,7 +3734,6 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		};
 
 		if (!id) {
-			state->list.push_back(session->user());
 			addList(session->data().chatsList()->indexed());
 			const auto folderId = Data::Folder::kId;
 			if (const auto folder = session->data().folderLoaded(folderId)) {
