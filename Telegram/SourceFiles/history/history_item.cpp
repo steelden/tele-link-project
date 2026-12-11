@@ -1718,6 +1718,7 @@ void HistoryItem::invalidateChatListEntry() {
 	if (const auto sublist = savedSublist()) {
 		sublist->lastItemDialogsView().itemInvalidated(this);
 	}
+	MtsLink::invalidateThreadLastComment(this);
 }
 
 void HistoryItem::customEmojiRepaint() {

@@ -11605,6 +11605,23 @@ HistoryItem *threadLastComment(
 	return nullptr;
 }
 
+void invalidateThreadLastComment(not_null<const HistoryItem*> item) {
+	const auto history = item->history();
+	const auto parentPeerId = history->peer->id;
+	for (auto i = ThreadLastComments.cbegin()
+		; i != ThreadLastComments.cend()
+		; ++i) {
+		if (i.value() != item->id
+			|| ThreadPeerInfoMap.value(i.key()).first != parentPeerId) {
+			continue;
+		}
+		if (const auto thread = history->owner().historyLoaded(i.key())) {
+			thread->lastItemDialogsView().itemInvalidated(item);
+			thread->updateChatListEntry();
+		}
+	}
+}
+
 bool isNewerMessageId(const QString &a, const QString &b) {
 	return uuidV6Time(a) > uuidV6Time(b);
 }

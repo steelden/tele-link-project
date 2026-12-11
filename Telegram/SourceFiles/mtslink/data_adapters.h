@@ -458,6 +458,9 @@ void setThreadRootCollapsed(bool collapsed);
 [[nodiscard]] HistoryItem *threadLastComment(
 	not_null<Main::Session*> session,
 	PeerId threadPeerId);
+// The item is the last comment shown in a thread row: its preview there is
+// prepared again (the row of the thread is not the row of the item's chat).
+void invalidateThreadLastComment(not_null<const HistoryItem*> item);
 void saveThreadLastComment(
 	not_null<Main::Session*> session,
 	const QString &chatId,
