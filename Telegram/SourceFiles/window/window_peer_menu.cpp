@@ -3387,10 +3387,13 @@ base::weak_qptr<Ui::BoxContent> ShowChooseRecipientBox(
 		typesRestriction));
 }
 
-base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
+namespace {
+
+base::weak_qptr<Ui::BoxContent> ShowForwardBoxImpl(
 		std::shared_ptr<ChatHelpers::Show> show,
 		Data::ForwardDraft &&draft,
-		Fn<void()> &&successCallback) {
+		Fn<void()> &&successCallback,
+		std::shared_ptr<ForwardTextDescriptor> custom) {
 	const auto session = &show->session();
 	const auto owner = &session->data();
 	const auto itemsList = owner->idsToItems(draft.ids);
@@ -3400,17 +3403,21 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	const auto hasRichPage = HistoryView::Controls::HasRichPage(itemsList);
 	const auto hasOnlyForcedForwardedInfo = !captionsCount
 		&& HistoryView::Controls::HasOnlyForcedForwardedInfo(itemsList);
-	const auto showForwardOptions = !hasOnlyForcedForwardedInfo
+	const auto showForwardOptions = !custom
+		&& !hasOnlyForcedForwardedInfo
 		&& (!hasRichPage
 			|| HistoryView::Controls::CanHideForwardAuthor(session, itemsList));
 	draft.options = HistoryView::Controls::NormalizeForwardOptions(
 		session,
 		itemsList,
 		draft.options);
-	if (msgIds.empty()) {
+	if (!custom && msgIds.empty()) {
 		return nullptr;
 	}
 	const auto suggestedChannel = [&]() -> ChannelData* {
+		if (itemsList.empty()) {
+			return nullptr;
+		}
 		const auto peer = itemsList.front()->history()->peer;
 		return peer->amMonoforumAdmin() ? peer->monoforumBroadcast() : nullptr;
 	}();
@@ -3578,6 +3585,19 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 				return menu;
 			}
 			return nullptr;
+		}
+
+		// The folder tab is shown only with chats to forward to.
+		[[nodiscard]] bool hasRowsInFilter(FilterId id) {
+			auto &filters = session().data().chatsFilters();
+			for (const auto &row : filters.chatsList(id)->indexed()->all()) {
+				if (const auto history = row->history()) {
+					if (ChooseRecipientBoxController::createRow(history)) {
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		void setSuggestionShown(bool shown) {
@@ -3766,7 +3786,10 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 				Window::GifPauseReason::Layer,
 				nullptr,
 				false,
-				true);
+				true,
+				[=](FilterId id) {
+					return controllerRaw->hasRowsInFilter(id);
+				});
 			chatsFilters->lower();
 			rpl::combine(
 				chatsFilters->heightValue(),
@@ -3802,8 +3825,11 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	}();
 
 	{ // Chosen a single.
-		auto chosen = [show, draft = std::move(draft)](
+		auto chosen = [show, draft = std::move(draft), custom](
 				not_null<Data::Thread*> thread) mutable {
+			if (custom) {
+				return custom->chosen(thread);
+			}
 			const auto peer = thread->peer();
 			if (peer->isSelf()
 				&& !draft.ids.empty()
@@ -3859,20 +3885,54 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			tr::lng_photos_comment()),
 		st::shareCommentPadding);
 
-	const auto history = session->data().message(msgIds.front())->history();
-	const auto send = ShareBox::DefaultForwardCallback(
-		show,
-		history,
-		msgIds);
-	const auto countMessages = ShareBox::DefaultForwardCountMessages(
-		history,
-		msgIds);
+	const auto history = custom
+		? nullptr
+		: session->data().message(msgIds.front())->history().get();
+	const auto send = custom
+		? ShareBox::SubmitCallback()
+		: ShareBox::DefaultForwardCallback(show, history, msgIds);
+	const auto countMessages = custom
+		? ShareBox::CountMessagesCallback([](const TextWithTags &) {
+			return 1;
+		})
+		: ShareBox::DefaultForwardCountMessages(history, msgIds);
 
 	const auto weak = base::make_weak(state->box);
 	const auto field = comment->entity();
 	state->submit = [=](Api::SendOptions options) {
 		const auto peers = state->box->collectSelectedRows();
 		auto comment = field->getTextWithAppliedMarkdown();
+		if (custom) {
+			// The comment in the empty first line of the text.
+			auto text = custom->text;
+			const auto shift = comment.text.isEmpty()
+				? -1
+				: int(comment.text.size());
+			if (comment.text.isEmpty()) {
+				text.text.remove(0, 1);
+			} else {
+				text.text.prepend(comment.text);
+			}
+			for (auto &tag : text.tags) {
+				tag.offset += shift;
+			}
+			if (!comment.text.isEmpty()) {
+				text.tags = comment.tags + text.tags;
+			}
+			for (const auto &peer : peers) {
+				auto message = Api::MessageToSend(Api::SendAction(
+					peer->owner().history(peer),
+					options));
+				message.textWithTags = text;
+				session->api().sendMessage(std::move(message));
+			}
+			state->submit = nullptr;
+			if (successCallback) {
+				successCallback();
+			}
+			state->box->closeBox();
+			return;
+		}
 		const auto checkPaid = [=] {
 			const auto withPaymentApproved = crl::guard(weak, [=](
 					int approved) {
@@ -4105,6 +4165,29 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	}, state->box->lifetime());
 
 	return base::make_weak(state->box);
+}
+
+} // namespace
+
+base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
+		std::shared_ptr<ChatHelpers::Show> show,
+		Data::ForwardDraft &&draft,
+		Fn<void()> &&successCallback) {
+	return ShowForwardBoxImpl(
+		std::move(show),
+		std::move(draft),
+		std::move(successCallback),
+		nullptr);
+}
+
+base::weak_qptr<Ui::BoxContent> ShowForwardTextBox(
+		std::shared_ptr<ChatHelpers::Show> show,
+		ForwardTextDescriptor &&descriptor) {
+	return ShowForwardBoxImpl(
+		std::move(show),
+		Data::ForwardDraft(),
+		nullptr,
+		std::make_shared<ForwardTextDescriptor>(std::move(descriptor)));
 }
 
 base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(

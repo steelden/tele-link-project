@@ -218,6 +218,16 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	not_null<Window::SessionNavigation*> navigation,
 	MessageIdsList &&items,
 	Fn<void()> &&successCallback = nullptr);
+// MTS Link: the forward box for a text (a meeting), not for messages.
+struct ForwardTextDescriptor {
+	// Starts with an empty line: the place for a comment.
+	TextWithTags text;
+	// A single chat chosen (not a few checked and sent).
+	Fn<bool(not_null<Data::Thread*>)> chosen;
+};
+base::weak_qptr<Ui::BoxContent> ShowForwardTextBox(
+	std::shared_ptr<ChatHelpers::Show> show,
+	ForwardTextDescriptor &&descriptor);
 base::weak_qptr<Ui::BoxContent> ShowShareUrlBox(
 	not_null<Window::SessionNavigation*> navigation,
 	const QString &url,

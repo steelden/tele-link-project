@@ -1718,8 +1718,12 @@ private:
 		const auto tags = TextUtilities::ConvertEntitiesToTextTags(
 			composed.entities);
 		const auto weak = base::make_weak(_controller);
-		Window::ShowChooseRecipientBox(_controller, [=](
-				not_null<Data::Thread*> thread) {
+		// The standard forward box: a few chats with a comment, or one
+		// chat opened with the meeting in the draft.
+		auto descriptor = Window::ForwardTextDescriptor{
+			.text = TextWithTags{ text, tags },
+		};
+		descriptor.chosen = [=](not_null<Data::Thread*> thread) {
 			const auto strong = weak.get();
 			if (!strong) {
 				return false;
@@ -1749,7 +1753,10 @@ private:
 				ShowAtUnreadMsgId,
 				Window::SectionShow::Way::ClearStack);
 			return true;
-		});
+		};
+		Window::ShowForwardTextBox(
+			_controller->uiShow(),
+			std::move(descriptor));
 	}
 
 	// The lines of the text: the subject, the time and the place, the

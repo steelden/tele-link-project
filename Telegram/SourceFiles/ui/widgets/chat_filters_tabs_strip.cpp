@@ -60,7 +60,23 @@ struct State final {
 	std::unique_ptr<Ui::ChatsFiltersTabsReorder> reorder;
 	bool ignoreRefresh = false;
 	bool ignoreActivation = false;
+
+	// The folders without suitable chats are not shown (the forward box).
+	Fn<bool(FilterId)> filterShown;
 };
+
+[[nodiscard]] std::vector<not_null<const Data::ChatFilter*>> ShownList(
+		not_null<Main::Session*> session,
+		not_null<State*> state) {
+	auto result = session->data().chatsFilters().shownList();
+	if (state->filterShown) {
+		result.erase(ranges::remove_if(result, [&](
+				not_null<const Data::ChatFilter*> filter) {
+			return filter->id() && !state->filterShown(filter->id());
+		}), end(result));
+	}
+	return result;
+}
 
 void ShowMenu(
 		not_null<Ui::RpWidget*> parent,
@@ -71,7 +87,7 @@ void ShowMenu(
 
 	auto id = FilterId(0);
 	{
-		const auto list = session->data().chatsFilters().shownList();
+		const auto list = ShownList(session, state);
 		if (index < 0 || index >= list.size()) {
 			return;
 		}
@@ -142,7 +158,7 @@ void ShowFiltersListMenu(
 		not_null<State*> state,
 		int active,
 		Fn<void(int)> changeActive) {
-	const auto list = session->data().chatsFilters().shownList();
+	const auto list = ShownList(session, state);
 
 	state->menu = base::make_unique_q<Ui::PopupMenu>(
 		parent,
@@ -207,7 +223,8 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		ChatHelpers::PauseReason pauseLevel,
 		Window::SessionController *controller,
 		bool trackActiveFilterAndUnreadAndReorder,
-		bool handleKeyboardSwitch) {
+		bool handleKeyboardSwitch,
+		Fn<bool(FilterId)> filterShown) {
 
 	const auto wrap = Ui::CreateChild<Ui::SlideWrap<Ui::RpWidget>>(
 		parent,
@@ -231,9 +248,10 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 				? st::dialogsSearchTabs
 				: st::chatsFiltersTabs));
 	const auto state = wrap->lifetime().make_state<State>();
+	state->filterShown = std::move(filterShown);
 	const auto reassignUnreadValue = [=] {
 		state->reorderLifetime.destroy();
-		const auto list = session->data().chatsFilters().shownList();
+		const auto list = ShownList(session, state);
 		auto includeMuted = Data::IncludeMutedCounterFoldersValue();
 		for (auto i = 0; i < list.size(); i++) {
 			rpl::combine(
@@ -320,7 +338,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 						: slider->width();
 					if (x >= left && x < right) {
 						const auto list
-							= session->data().chatsFilters().shownList();
+							= ShownList(session, state);
 						return (i < list.size())
 							? list[i]->id()
 							: FilterId();
@@ -330,7 +348,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			},
 			[=] { return state->lastFilterId.value_or(FilterId()); },
 			[=](FilterId id) {
-				const auto list = session->data().chatsFilters().shownList();
+				const auto list = ShownList(session, state);
 				for (auto i = 0; i < list.size(); i++) {
 					if (list[i]->id() == id) {
 						slider->selectSection(i);
@@ -378,13 +396,13 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 	};
 
 	const auto filterByIndex = [=](int index) -> const Data::ChatFilter& {
-		const auto list = session->data().chatsFilters().shownList();
+		const auto list = ShownList(session, state);
 		Assert(index >= 0 && index < list.size());
 		return *list[index];
 	};
 
 	const auto rebuild = [=] {
-		const auto list = session->data().chatsFilters().shownList();
+		const auto list = ShownList(session, state);
 		if ((list.size() <= 1 && !slider->width()) || state->ignoreRefresh) {
 			return;
 		}
@@ -476,7 +494,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		if (trackActiveFilterAndUnreadAndReorder) {
 			controller->activeChatsFilter(
 			) | rpl::on_next([=](FilterId id) {
-				const auto list = session->data().chatsFilters().shownList();
+				const auto list = ShownList(session, state);
 				for (auto i = 0; i < list.size(); ++i) {
 					if (list[i]->id() == id) {
 						state->ignoreActivation = true;
