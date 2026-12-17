@@ -6880,8 +6880,8 @@ void handleChatEvent(
 		}
 
 		const auto chatPeerId = chatIdToPeerId(chatId);
-		const auto msgBareId = uuidToBareId(messageId);
-		const auto existingMsgId = MsgId(msgBareId & 0x7FFFFFFFLL);
+		// The sent messages are known by the local ids (the map).
+		const auto existingMsgId = localMsgId(messageId);
 		const auto existing = session->data().message(
 			chatPeerId, existingMsgId);
 		if (existing) {
@@ -6992,8 +6992,7 @@ void handleChatEvent(
 	} else if (type == "MessageFileDeletedV2Event") {
 		const auto messageId = value.value("messageId").toString();
 		const auto chatPeerId = chatIdToPeerId(chatId);
-		const auto msgBareId = uuidToBareId(messageId);
-		const auto msgId = MsgId(msgBareId & 0x7FFFFFFFLL);
+		const auto msgId = localMsgId(messageId);
 		const auto item = session->data().message(chatPeerId, msgId);
 		if (item) {
 			const auto text = item->originalText();
@@ -7015,8 +7014,7 @@ void handleChatEvent(
 	} else if (type == "MessageUnpinnedEvent") {
 		const auto messageId = value.value("messageId").toString();
 		const auto chatPeerId = chatIdToPeerId(chatId);
-		const auto msgBareId = uuidToBareId(messageId);
-		const auto msgId = MsgId(msgBareId & 0x7FFFFFFFLL);
+		const auto msgId = localMsgId(messageId);
 		const auto item = session->data().message(chatPeerId, msgId);
 		if (item) {
 			item->setIsPinned(false);
