@@ -39,6 +39,9 @@ namespace Api {
 namespace {
 
 constexpr auto kContextReactionsLimit = 50;
+// MTS Link: the viewers by pages ("Message.GetMessageViews"), not more.
+constexpr auto kMtsLinkViewsPage = 50;
+constexpr auto kMtsLinkViewsMax = 500;
 
 using Data::ReactionId;
 using WhoReadState = Ui::WhoReadState;
@@ -290,7 +293,93 @@ struct State {
 		if (MtsLink::hasChatId(item->history()->peer->id)) {
 			const auto context = PreparedContextAt(weak.get(), session);
 			auto &entry = context->cacheRead(item);
-			entry.data = Peers{ .state = WhoReadState::Empty };
+			const auto peerId = item->history()->peer->id;
+			const auto chatId = MtsLink::peerIdToChatId(peerId);
+			const auto messageId = MtsLink::msgIdToMtsLinkId(peerId, item->id);
+			const auto mts = session->account().mtsLinkSession();
+			if (!mts || chatId.isEmpty() || messageId.isEmpty()) {
+				entry.data = Peers{ .state = WhoReadState::Empty };
+			} else if (!entry.requestId) {
+				// Requested again on each menu: the cached list is shown at
+				// once and replaced by the answer (the viewers are added).
+				// Not a request of MTP: only "in progress".
+				entry.requestId = -1;
+				const auto result = std::make_shared<Peers>();
+				const auto finish = [=](bool ok) {
+					auto &entry = context->cacheRead(item);
+					entry.requestId = 0;
+					if (ok) {
+						entry.data = std::move(*result);
+					} else if (entry.data.current().state
+							== WhoReadState::Unknown) {
+						entry.data = Peers{ .state = WhoReadState::Empty };
+					}
+				};
+				const auto request = std::make_shared<Fn<void(QString)>>();
+				*request = [=](const QString &cursor) {
+					auto param = QJsonObject{
+						{ u"chatId"_q, chatId },
+						{ u"messageId"_q, messageId },
+						{ u"limit"_q, kMtsLinkViewsPage },
+					};
+					if (!cursor.isEmpty()) {
+						param[u"cursor"_q] = cursor;
+					}
+					mts->rpc()->call(
+						u"Message.GetMessageViews"_q,
+						param,
+						[=](const QJsonObject &answer) {
+							const auto type = answer.value(u"type"_q).toString();
+							const auto value = answer.value(u"value"_q).toObject();
+							const auto profiles = value.value(
+								u"memberProfiles"_q).toArray();
+							const auto next = value.value(
+								u"nextCursor"_q).toString();
+							if (type != u"MessageViews"_q) {
+								finish(false);
+								return;
+							}
+							for (const auto &p : profiles) {
+								const auto po = p.toObject();
+								const auto userId = po.value(
+									u"userId"_q).toString();
+								if (userId.isEmpty()) {
+									continue;
+								}
+								MtsLink::applyUserData(session, {
+									.userId = userId,
+									.firstName = po.value(
+										u"firstName"_q).toString(),
+									.lastName = po.value(
+										u"lastName"_q).toString(),
+									.displayName = po.value(
+										u"displayName"_q).toString(),
+									.avatarFileId = po.value(
+										u"avatarFileId"_q).toString(),
+								});
+								result->list.push_back({
+									.peer = PeerId(::UserId(
+										MtsLink::uuidToBareId(userId))),
+								});
+							}
+							if (!next.isEmpty()
+								&& !profiles.isEmpty()
+								&& result->list.size() < kMtsLinkViewsMax) {
+								(*request)(next);
+							} else {
+								finish(true);
+								*request = nullptr;
+							}
+						},
+						[=](const QString &error) {
+							LOG(("MtsLink Views: %1 failed: %2"
+								).arg(messageId, error));
+							finish(false);
+							*request = nullptr;
+						});
+				};
+				(*request)(QString());
+			}
 			return entry.data.value().start_existing(consumer);
 		}
 		const auto context = PreparedContextAt(weak.get(), session);
@@ -730,8 +819,7 @@ rpl::producer<Ui::WhoReadContent> WhoReacted(
 		auto lifetime = rpl::lifetime();
 
 		const auto resolveWhoRead = reaction.empty()
-			&& WhoReadExists(item)
-			&& !MtsLink::hasChatId(item->history()->peer->id);
+			&& WhoReadExists(item);
 
 		const auto state = lifetime.make_state<State>();
 		const auto pushNext = [=] {
@@ -865,6 +953,13 @@ bool WhoReadExists(not_null<HistoryItem*> item) {
 	}
 	const auto history = item->history();
 	const auto peer = history->peer;
+	if (MtsLink::hasChatId(peer->id)) {
+		// As the web client: the own read messages in the groups and the
+		// channels (the dialogs have the read marks).
+		const auto type = MtsLink::chatTypeForPeer(peer->id);
+		return (type == MtsLink::ChatType::GroupChat)
+			|| (type == MtsLink::ChatType::Channel);
+	}
 	if (const auto user = peer->asUser()) {
 		if (user->isSelf()
 			|| user->isBot()
