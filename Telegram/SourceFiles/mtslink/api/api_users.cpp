@@ -62,39 +62,58 @@ void Users::loadMember(const UserId &userId, const QString &organizationId) {
 		});
 }
 
-void Users::loadOrganizationMembers(int offset, int limit) {
+void Users::loadOrganizationMembers(
+		const QString &organizationId,
+		int offset,
+		int limit) {
+	// MembersList {items: [{memberId, role, profile: {...}, userId,
+	// isBlocked, presence, status, isBot, customStatus?, inCall?}], total}.
 	_rpc->call(
 		"Organization.GetMembersV2",
-		QJsonObject{{"offset", offset}, {"limit", limit}},
-		[this, offset, limit](const QJsonObject &result) {
+		QJsonObject{
+			{ "organizationId", organizationId },
+			{ "offset", offset },
+			{ "limit", limit },
+		},
+		[this, organizationId](const QJsonObject &result) {
+			if (result.value("type").toString() != u"MembersList"_q) {
+				LOG(("MtsLink Members: GetMembersV2 answered %1"
+					).arg(result.value("type").toString()));
+				return;
+			}
 			const auto value = result.value("value").toObject();
-			const auto list = value.value("members").toArray();
+			const auto list = value.value("items").toArray();
 			QList<MemberProfile> members;
 			members.reserve(list.size());
 			for (const auto &item : list) {
 				const auto obj = item.toObject();
+				const auto status = obj.value("status").toString();
+				if (obj.value("isBot").toBool()
+					|| obj.value("isBlocked").toBool()
+					|| status == u"Blocked"_q
+					|| status == u"Deleted"_q) {
+					continue;
+				}
+				const auto prof = obj.value("profile").toObject();
 				const auto roleStr = obj.value("role").toString();
 				const auto presenceStr =
 					obj.value("presence").toString();
 				MemberProfile profile{
 					.userId = obj.value("userId").toString(),
-					.organizationId =
-						obj.value("organizationId").toString(),
-					.email = obj.value("email").toString(),
-					.phone = obj.value("phone").toString(),
-					.position = obj.value("position").toString(),
-					.department = obj.value("department").toString(),
-					.firstName = obj.value("firstName").toString(),
-					.lastName = obj.value("lastName").toString(),
+					.organizationId = organizationId,
+					.email = prof.value("email").toString(),
+					.phone = prof.value("phone").toString(),
+					.position = prof.value("position").toString(),
+					.department = prof.value("department").toString(),
+					.firstName = prof.value("firstName").toString(),
+					.lastName = prof.value("lastName").toString(),
 					.displayName =
-						obj.value("displayName").toString(),
+						prof.value("displayName").toString(),
 					.presence = (presenceStr == "Online")
 						? MemberPresence::Online
-						: (presenceStr == "Away")
-							? MemberPresence::Away
-							: MemberPresence::Offline,
+						: MemberPresence::Offline,
 					.avatarFileId =
-						obj.value("avatarFileId").toString(),
+						prof.value("avatarFileId").toString(),
 					.role = (roleStr == "Owner")
 						? MemberRole::Owner
 						: (roleStr == "Admin")
@@ -103,6 +122,7 @@ void Users::loadOrganizationMembers(int offset, int limit) {
 								? MemberRole::Guest
 								: MemberRole::Member,
 				};
+				ParseProfileDetails(prof, profile);
 				if (obj.contains("inCall")) {
 					profile.inCall = int(obj.value("inCall").toBool());
 				}
@@ -114,6 +134,9 @@ void Users::loadOrganizationMembers(int offset, int limit) {
 				members.push_back(std::move(profile));
 			}
 			Q_EMIT membersLoaded(members);
+		},
+		[](const QString &error) {
+			LOG(("MtsLink Members: GetMembersV2 failed: %1").arg(error));
 		});
 }
 

@@ -3242,7 +3242,10 @@ void connectToSession(
 				applyDialogData(mainSession, ch);
 			} else {
 				applyChannelData(mainSession, ch);
-				if (!ch.isReadOnly) {
+				// The list has no "isReadOnly": the kind of the channel.
+				const auto channel = mainSession->data().channelLoaded(
+					peerToChannel(chatIdToPeerId(ch.id, ch.type)));
+				if (!channel || !channel->isBroadcast()) {
 					mtsSession->users()->loadChatMembers(ch.id);
 				}
 			}
@@ -4089,7 +4092,19 @@ void connectToSession(
 		QString::fromUtf8("\xF0\x9F\x8C\xB4"),     // 🌴
 	}));
 
-	mtsSession->users()->loadOrganizationMembers();
+	// After the organization is known (the init sequence), once a run.
+	QObject::connect(
+		mtsSession,
+		&Session::initialized,
+		mtsSession->users(),
+		[mtsSession] {
+			static auto loaded = false;
+			if (!loaded && !mtsSession->organizationId().isEmpty()) {
+				loaded = true;
+				mtsSession->users()->loadOrganizationMembers(
+					mtsSession->organizationId());
+			}
+		});
 	// The titles of the organization profile fields, for the profiles.
 	requestProfileFields(mainSession);
 	restoreSavedGifs(mainSession);
@@ -5095,12 +5110,18 @@ void applyChannelData(
 	flags &= ~ChannelDataFlag::Forbidden;
 	flags |= ChannelDataFlag::CanViewParticipants;
 
-	if (src.isReadOnly) {
-		flags |= ChannelDataFlag::Broadcast;
-		flags &= ~ChannelDataFlag::Megagroup;
-	} else {
-		flags |= ChannelDataFlag::Megagroup;
-		flags &= ~ChannelDataFlag::Broadcast;
+	// The list items have no "isReadOnly": the known kind is kept, a new
+	// channel is a group till its info (Chat.GetChatV3) comes.
+	const auto kindKnown = (flags & ChannelDataFlag::Broadcast)
+		|| (flags & ChannelDataFlag::Megagroup);
+	if (src.isReadOnlyKnown || !kindKnown) {
+		if (src.isReadOnly) {
+			flags |= ChannelDataFlag::Broadcast;
+			flags &= ~ChannelDataFlag::Megagroup;
+		} else {
+			flags |= ChannelDataFlag::Megagroup;
+			flags &= ~ChannelDataFlag::Broadcast;
+		}
 	}
 	channel->setFlags(flags);
 	applyMyChannelRole(channel, src.memberRole);
@@ -6916,7 +6937,11 @@ void handleChatEvent(
 			value,
 			newMarkdown,
 			mentions);
-		auto parentId = value.value("parentId").toString();
+		// The root of the thread: "threadId" now, "parentId" before.
+		auto parentId = value.value("threadId").toString();
+		if (parentId.isEmpty()) {
+			parentId = value.value("parentId").toString();
+		}
 		if (parentId.isEmpty() && existing && existing->replyToTop()) {
 			parentId = msgIdToMtsLinkId(chatPeerId, existing->replyToTop());
 		}
@@ -7869,12 +7894,22 @@ void sendTracked(not_null<Main::Session*> session, const QString &clientId) {
 		[=](const QJsonObject &result) {
 			const auto strong = weak.get();
 			const auto type = result.value(u"type"_q).toString();
-			if (!strong || type != u"BusinessError"_q) {
+			// As the web client: these are not sent, "IdempotencyError" is
+			// a message already accepted (sent again after a reconnect).
+			const auto failed = (type == u"BusinessError"_q)
+				|| (type == u"AccessDeniedError"_q)
+				|| (type == u"validationError"_q);
+			if (!strong || !failed) {
 				return;
 			}
 			// Not to be sent: the failed message (red), may be deleted.
 			const auto send = PendingSends.take(clientId);
-			LOG(("MtsLink Sending: %1 failed").arg(clientId));
+			LOG(("MtsLink Sending: %1 failed: %2 %3").arg(
+				clientId,
+				type,
+				QString::fromUtf8(QJsonDocument(
+					result.value(u"value"_q).toObject()).toJson(
+						QJsonDocument::Compact)).left(500)));
 			markLocalFailed(strong, send.peerId, send.localId);
 		},
 		[=](const QString &error) {

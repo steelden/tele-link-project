@@ -205,6 +205,7 @@ ChannelData Channels::parseChat(const QJsonObject &obj) const {
 		.isMuted = !src.value("isNotifiable").toBool(true),
 		.isPinned = src.value("pinPosition").toInt() > 0,
 		.isReadOnly = src.value("isReadOnly").toBool(false),
+		.isReadOnlyKnown = src.contains("isReadOnly"),
 		.isPublic = src.value("isPublic").toBool(false),
 		.isPublicKnown = src.contains("isPublic"),
 		.pinnedMessageCount = src.value("pinnedMessageCount").toInt(),
@@ -596,6 +597,7 @@ void Channels::searchChannels(
 					obj.value("organizationId").toString();
 				channel.isPublic = obj.value("isPublic").toBool();
 				channel.isReadOnly = obj.value("isReadOnly").toBool();
+				channel.isReadOnlyKnown = obj.contains("isReadOnly");
 				if (!channel.id.isEmpty()) {
 					list.push_back(std::move(channel));
 				}

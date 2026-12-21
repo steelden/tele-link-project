@@ -32,6 +32,7 @@ struct ChannelData {
 	bool isMuted = false;
 	bool isPinned = false;
 	bool isReadOnly = false;
+	bool isReadOnlyKnown = false; // Not in the GetMyChannelsV3 list items.
 	bool isPublic = false;
 	bool isPublicKnown = false; // Not in the GetMyChannelsV3 list items.
 	int pinnedMessageCount = 0;

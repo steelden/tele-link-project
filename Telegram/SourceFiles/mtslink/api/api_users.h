@@ -22,7 +22,10 @@ public:
 	explicit Users(Rpc *rpc, QObject *parent = nullptr);
 
 	void loadMember(const UserId &userId, const QString &organizationId);
-	void loadOrganizationMembers(int offset = 0, int limit = 100);
+	void loadOrganizationMembers(
+		const QString &organizationId,
+		int offset = 0,
+		int limit = 100);
 	void loadChatMembers(const ChatId &chatId);
 	// The members of a chat by the name, done(profiles): the big chats
 	// have more members than the first page of loadChatMembers.
