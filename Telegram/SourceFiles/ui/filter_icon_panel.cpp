@@ -23,7 +23,7 @@ namespace Ui {
 namespace {
 
 constexpr auto kHideTimeoutMs = crl::time(300);
-constexpr auto kIconsPerRow = 6;
+constexpr auto kIconsPerRow = 8;
 
 constexpr auto kIcons = std::array{
 	FilterIcon::Cat,
@@ -64,6 +64,48 @@ constexpr auto kIcons = std::array{
 	FilterIcon::Custom,
 	FilterIcon::Setup,
 	// FilterIcon::Poo,
+	FilterIcon::Video,
+	FilterIcon::Calendar,
+	FilterIcon::Mail,
+	FilterIcon::Phone,
+	FilterIcon::Laptop,
+	FilterIcon::Code,
+	FilterIcon::Bug,
+	FilterIcon::Rocket,
+	FilterIcon::Flag,
+	FilterIcon::Pin,
+	FilterIcon::Bookmark,
+	FilterIcon::Lock,
+	FilterIcon::Key,
+	FilterIcon::Shield,
+	FilterIcon::Support,
+	FilterIcon::Chart,
+	FilterIcon::Cloud,
+	FilterIcon::Database,
+	FilterIcon::Settings,
+	FilterIcon::Tools,
+	FilterIcon::Bolt,
+	FilterIcon::Fire,
+	FilterIcon::Coffee,
+	FilterIcon::Pets,
+	FilterIcon::Cart,
+	FilterIcon::Gift,
+	FilterIcon::Handshake,
+	FilterIcon::Office,
+	FilterIcon::Globe,
+	FilterIcon::News,
+	FilterIcon::Document,
+	FilterIcon::Checklist,
+	FilterIcon::Clock,
+	FilterIcon::Warning,
+	FilterIcon::Help,
+	FilterIcon::Science,
+	FilterIcon::Brain,
+	FilterIcon::Link,
+	FilterIcon::Inbox,
+	FilterIcon::Archive,
+	FilterIcon::Smile,
+	FilterIcon::Target,
 };
 
 } // namespace
