@@ -2451,7 +2451,16 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
 	}
 	_activeChatEntry = row;
 	if (nowHistory) {
-		nowHistory->setFakeUnreadWhileOpened(true);
+		// MTS Link: a thread is opened as its parent chat. When the row of
+		// the thread is kept in the folders of the unread chats, the parent
+		// chat is left, so it shouldn't be kept there as well.
+		const auto thread = row.threadRootId
+			? session().data().historyLoaded(MtsLink::threadPeerFor(
+				nowHistory->peer->id,
+				row.threadRootId))
+			: nullptr;
+		const auto threadKept = thread && thread->fakeUnreadWhileOpened();
+		nowHistory->setFakeUnreadWhileOpened(!threadKept);
 		if (const auto channel = nowHistory->peer->asChannel()
 			; channel && !channel->isForum()) {
 			Data::PeerFlagValue(

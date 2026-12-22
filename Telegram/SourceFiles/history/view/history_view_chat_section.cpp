@@ -3883,7 +3883,11 @@ Dialogs::RowDescriptor ChatWidget::activeChat() const {
 	} else if (_topic) {
 		return { _topic, messageId };
 	}
-	return { _history, messageId };
+	auto result = Dialogs::RowDescriptor(_history, messageId);
+	if (_repliesRootId && MtsLink::hasChatId(_peer->id)) {
+		result.threadRootId = _repliesRootId;
+	}
+	return result;
 }
 
 bool ChatWidget::preventsClose(Fn<void()> &&continueCallback) const {

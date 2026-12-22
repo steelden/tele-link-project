@@ -578,6 +578,10 @@ InnerWidget::InnerWidget(
 		};
 		update(previous);
 		update(next);
+		if (previous.threadRootId != next.threadRootId) {
+			// The rows of the threads are not the active entry themselves.
+			this->update();
+		}
 	}, lifetime());
 
 	// Thread rows are active while their thread is open in the parent chat.
@@ -1869,6 +1873,16 @@ bool InnerWidget::isRowActive(
 		const RowDescriptor &entry) const {
 	const auto key = row->key();
 	if (entry.key == key) {
+		if (entry.threadRootId && _state == WidgetState::Default) {
+			// Only the row of the opened thread is active, if it is here.
+			const auto parent = key.history();
+			const auto thread = parent
+				? session().data().historyLoaded(MtsLink::threadPeerFor(
+					parent->peer->id,
+					entry.threadRootId))
+				: nullptr;
+			return !thread || !thread->inChatList(_filterId);
+		}
 		return true;
 	} else if (const auto history = key.history()
 		; history && MtsLink::isThreadPeer(history->peer->id)) {
@@ -1878,7 +1892,7 @@ bool InnerWidget::isRowActive(
 			history->peer->id);
 		return active
 			&& (active->peer->id == parentPeerId)
-			&& (MtsLink::currentOpenThreadRoot(parentPeerId) == rootId);
+			&& (entry.threadRootId == rootId);
 	} else if (const auto topic = entry.key.topic()) {
 		if (const auto history = key.history()) {
 			return (history->peer == topic->peer())

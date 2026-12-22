@@ -72,10 +72,14 @@ struct RowDescriptor {
 	Key key;
 	FullMsgId fullId;
 
+	// MTS Link: the root of the thread opened in this (parent) chat.
+	MsgId threadRootId = 0;
+
 };
 
 inline bool operator==(const RowDescriptor &a, const RowDescriptor &b) {
 	return (a.key == b.key)
+		&& (a.threadRootId == b.threadRootId)
 		&& ((a.fullId == b.fullId) || (!a.fullId.msg && !b.fullId.msg));
 }
 
@@ -88,6 +92,8 @@ inline bool operator<(const RowDescriptor &a, const RowDescriptor &b) {
 		return true;
 	} else if (a.key > b.key) {
 		return false;
+	} else if (a.threadRootId != b.threadRootId) {
+		return a.threadRootId < b.threadRootId;
 	}
 	return a.fullId < b.fullId;
 }
